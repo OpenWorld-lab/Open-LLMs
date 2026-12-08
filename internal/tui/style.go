@@ -1,8 +1,12 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -102,3 +106,75 @@ func cut(s string, n int) string {
 var cPanel = lipgloss.Color("#181b20")
 
 func homeDir() (string, error) { return os.UserHomeDir() }
+
+// Fundos (do mais escuro ao mais claro).
+const (
+	bgApp   = "#0d0f12"
+	bgPanel = "#13161a"
+	bgBox   = "#191d23"
+	bgModal = "#15191e"
+	bgSel   = "#22314a"
+	cShadow = "#1e3a66"
+)
+
+// colorAt e a cor do degrade da marca na posicao t (0..1).
+func colorAt(t float64) lipgloss.Color {
+	from := [3]float64{0x38, 0xc8, 0xff}
+	to := [3]float64{0x1d, 0x4e, 0xd8}
+	var c [3]int
+	for k := range c {
+		c[k] = int(from[k] + (to[k]-from[k])*t)
+	}
+	return lipgloss.Color(hex(c))
+}
+
+func bgSeq(h string) string {
+	var r, g, b int
+	fmt.Sscanf(h, "#%02x%02x%02x", &r, &g, &b)
+	return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r, g, b)
+}
+
+// paint pinta o fundo de um bloco inteiro (w colunas), mesmo depois dos resets internos.
+func paint(s string, w int, bg string) string {
+	if lipgloss.ColorProfile() == termenv.Ascii {
+		return padLines(s, w)
+	}
+	seq := bgSeq(bg)
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if pad := w - ansi.StringWidth(l); pad > 0 {
+			l += strings.Repeat(" ", pad)
+		}
+		l = strings.ReplaceAll(l, "\x1b[0m", "\x1b[0m"+seq)
+		l = strings.ReplaceAll(l, "\x1b[49m", seq)
+		lines[i] = seq + l + "\x1b[0m"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func padLines(s string, w int) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if pad := w - ansi.StringWidth(l); pad > 0 {
+			lines[i] = l + strings.Repeat(" ", pad)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// barBox: bloco com fundo proprio e uma barra em degrade na esquerda.
+func barBox(content string, w int, bg string, padY int) string {
+	lines := strings.Split(content, "\n")
+	for i := 0; i < padY; i++ {
+		lines = append([]string{""}, append(lines, "")...)
+	}
+	n := len(lines)
+	for i, l := range lines {
+		t := 0.0
+		if n > 1 {
+			t = float64(i) / float64(n-1)
+		}
+		lines[i] = lipgloss.NewStyle().Foreground(colorAt(t)).Render("▌") + "  " + ansi.Truncate(l, w-5, "…")
+	}
+	return paint(strings.Join(lines, "\n"), w, bg)
+}

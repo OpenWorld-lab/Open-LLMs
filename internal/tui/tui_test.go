@@ -10,6 +10,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 
 	"github.com/OpenWorld-lab/Open-LLMs/internal/backend"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
@@ -154,4 +156,35 @@ func TestE2E(t *testing.T) {
 	if m.ctxUsed == 0 {
 		t.Fatalf("contexto nao foi medido")
 	}
+}
+
+// TestDump grava as telas com cores (OL_DUMP=pasta) para virar imagem.
+func TestDump(t *testing.T) {
+	dir := os.Getenv("OL_DUMP")
+	if dir == "" {
+		t.Skip("defina OL_DUMP")
+	}
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	w, h := 130, 38
+	m := newTest(t.TempDir())
+	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	os.WriteFile(filepath.Join(dir, "1-inicio.ans"), []byte(m.View()), 0o644)
+	m.open(ovModels)
+	os.WriteFile(filepath.Join(dir, "3-seletor.ans"), []byte(m.View()), 0o644)
+	m.closeOverlay()
+	m.active, m.cur, m.be, m.ph, m.ctxUsed, m.lastTokS = 0, 0, fake{}, ready, 1234, 2.1
+	m.msgs = []message{
+		{user: true, text: "Me explica o que é RAM e por que ela importa pra rodar IA no PC."},
+		{model: "Gemma 4 12B", text: "A **RAM** é a memória de curto prazo do computador: guarda o que está em uso agora.\n\nPara rodar IA no PC ela importa porque:\n\n- o modelo inteiro precisa caber nela;\n- a cada palavra gerada, o processador lê o modelo todo da RAM;\n- RAM mais rápida = mais **tokens por segundo**.\n\n```bash\nopen-llms list\n```", stats: "2,1 tok/s · 92 tokens · 44 s"},
+		{user: true, text: "E quanto de RAM eu preciso pro Gemma 4 12B?"},
+		{model: "Gemma 4 12B", text: "Uns **14 GB** para rodar com folga."},
+	}
+	m.layout()
+	for i := range m.msgs {
+		if !m.msgs[i].user {
+			m.msgs[i].rendered = m.markdown(m.msgs[i].text)
+		}
+	}
+	m.refresh()
+	os.WriteFile(filepath.Join(dir, "2-conversa.ans"), []byte(m.View()), 0o644)
 }

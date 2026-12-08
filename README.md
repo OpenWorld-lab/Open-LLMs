@@ -15,17 +15,21 @@ O Open-LLMs baixa modelos de IA e roda no seu computador. Dois pontos fazem a di
 Rode `open-llms` sem nada e abre a interface no terminal. Na tela inicial, é só escrever: a IA escolhida é baixada (na primeira vez), carregada e já responde.
 
 ```
-                 █▀▀█ █▀▀█ █▀▀▀ █▄ █      █    █    █▀▄▀█ █▀▀▀
-                 █  █ █▄▄█ █▀▀  █ ▀█ ▀▀▀  █    █    █ ▀ █ ▀▀▀█
-                 ▀▀▀▀ ▀    ▀▀▀▀ ▀  ▀      ▀▀▀▀ ▀▀▀▀ ▀   ▀ ▀▀▀▀
-                  IA no seu PC, só com o processador e a RAM
+ ██████╗ ██████╗ ███████╗███╗   ██╗      ██╗     ██╗     ███╗   ███╗███████╗
+██╔═══██╗██╔══██╗██╔════╝████╗  ██║      ██║     ██║     ████╗ ████║██╔════╝
+██║   ██║██████╔╝█████╗  ██╔██╗ ██║█████╗██║     ██║     ██╔████╔██║███████╗
+██║   ██║██╔═══╝ ██╔══╝  ██║╚██╗██║╚════╝██║     ██║     ██║╚██╔╝██║╚════██║
+╚██████╔╝██║     ███████╗██║ ╚████║      ███████╗███████╗██║ ╚═╝ ██║███████║
+ ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝      ╚══════╝╚══════╝╚═╝     ╚═╝╚══════╝
+                IA no seu PC, só com o processador e a RAM
 
-        ┃ Pergunte qualquer coisa…
-        ┃
-        ┃ Gemma 4 12B · baixa 7 GB na primeira mensagem
-                                enter enviar  ctrl+p trocar IA  ctrl+k comandos
+     ▌  Pergunte qualquer coisa…
+     ▌
+     ▌  Gemma 4 12B · baixa 7 GB na primeira mensagem
+     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                      enter enviar  ctrl+p trocar IA  ctrl+k comandos
 
-                  ● Dica Esc para a resposta no meio.
+                       ● Dica  Esc para a resposta no meio.
 ```
 
 Na conversa, as mensagens ficam à esquerda e um painel à direita mostra a IA em uso, quanto da memória da conversa já foi usada, a velocidade e a máquina:

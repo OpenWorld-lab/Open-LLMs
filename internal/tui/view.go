@@ -12,11 +12,45 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 )
 
-// Logo em blocos, desenhado para o Open-LLMs.
+// Logo grande: blocos no degrade da marca e sombra azul escura.
 var logo = []string{
+	" ██████╗ ██████╗ ███████╗███╗   ██╗      ██╗     ██╗     ███╗   ███╗███████╗",
+	"██╔═══██╗██╔══██╗██╔════╝████╗  ██║      ██║     ██║     ████╗ ████║██╔════╝",
+	"██║   ██║██████╔╝█████╗  ██╔██╗ ██║█████╗██║     ██║     ██╔████╔██║███████╗",
+	"██║   ██║██╔═══╝ ██╔══╝  ██║╚██╗██║╚════╝██║     ██║     ██║╚██╔╝██║╚════██║",
+	"╚██████╔╝██║     ███████╗██║ ╚████║      ███████╗███████╗██║ ╚═╝ ██║███████║",
+	" ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝      ╚══════╝╚══════╝╚═╝     ╚═╝╚══════╝",
+}
+
+// logo pequeno, para janelas estreitas.
+var logoSmall = []string{
 	"█▀▀█ █▀▀█ █▀▀▀ █▄ █      █    █    █▀▄▀█ █▀▀▀",
 	"█  █ █▄▄█ █▀▀  █ ▀█ ▀▀▀  █    █    █ ▀ █ ▀▀▀█",
 	"▀▀▀▀ ▀    ▀▀▀▀ ▀  ▀      ▀▀▀▀ ▀▀▀▀ ▀   ▀ ▀▀▀▀",
+}
+
+func renderLogo(rows []string) []string {
+	wmax := 0
+	for _, r := range rows {
+		wmax = max(wmax, len([]rune(r)))
+	}
+	shadow := lipgloss.NewStyle().Foreground(lipgloss.Color(cShadow))
+	var out []string
+	for _, r := range rows {
+		var b strings.Builder
+		for i, ch := range []rune(r) {
+			switch ch {
+			case ' ':
+				b.WriteRune(' ')
+			case '█', '▀', '▄':
+				b.WriteString(lipgloss.NewStyle().Foreground(colorAt(float64(i) / float64(wmax-1))).Render(string(ch)))
+			default:
+				b.WriteString(shadow.Render(string(ch)))
+			}
+		}
+		out = append(out, b.String())
+	}
+	return out
 }
 
 func (m *Model) home() bool { return len(m.msgs) == 0 }
@@ -39,17 +73,17 @@ func (m *Model) layout() {
 		return
 	}
 	if m.home() {
-		m.ta.SetWidth(m.homeBoxW() - 3)
+		m.ta.SetWidth(m.homeBoxW() - 6)
 	} else {
 		left := m.w - m.panelW()
-		m.ta.SetWidth(left - 4 - 3)
+		m.ta.SetWidth(left - 4 - 6)
 		m.vp.Width = left - 4
-		m.vp.Height = max(3, m.h-7)
+		m.vp.Height = max(3, m.h-11)
 	}
 	m.bar.Width = min(50, m.homeBoxW()-4)
 	if m.mdW != m.vp.Width && m.vp.Width > 10 {
 		m.mdW = m.vp.Width
-		m.md, _ = glamour.NewTermRenderer(glamour.WithStandardStyle("dark"), glamour.WithWordWrap(m.vp.Width-4))
+		m.md, _ = glamour.NewTermRenderer(glamour.WithStandardStyle("dark"), glamour.WithWordWrap(m.vp.Width-4), glamour.WithColorProfile(lipgloss.ColorProfile()))
 		for i := range m.msgs {
 			if !m.msgs[i].user && m.msgs[i].rendered != "" {
 				m.msgs[i].rendered = m.markdown(m.msgs[i].text)
@@ -86,7 +120,7 @@ func (m *Model) View() string {
 	case ovCommands:
 		base = place(base, m.commandsModal(), m.w, m.h)
 	}
-	return base
+	return paint(base, m.w, bgApp)
 }
 
 // modelLine: "Gemma 4 12B · llama.cpp · pronto", mostrada embaixo da caixa de texto.
@@ -111,10 +145,9 @@ func (m *Model) modelLine() string {
 }
 
 func (m *Model) inputBox(w int) string {
-	content := m.ta.View() + "\n" + m.modelLine()
-	return lipgloss.NewStyle().
-		Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cFocus).
-		PaddingLeft(1).Width(w - 1).Render(content)
+	box := barBox(m.ta.View()+"\n\n"+m.modelLine(), w, bgBox, 1)
+	edge := lipgloss.NewStyle().Foreground(lipgloss.Color(bgBox)).Render(strings.Repeat("▀", w))
+	return box + "\n" + edge
 }
 
 func keys(pairs ...string) string {
@@ -166,14 +199,18 @@ func (m *Model) homeView() string {
 	w, h := m.w, m.h
 	bw := m.homeBoxW()
 	var mid []string
-	if w >= 50 {
-		for _, l := range logo {
-			mid = append(mid, center(gradient(l, false), w))
+	if w >= 84 && h >= 30 {
+		for _, l := range renderLogo(logo) {
+			mid = append(mid, center(l, w))
+		}
+	} else if w >= 50 {
+		for _, l := range renderLogo(logoSmall) {
+			mid = append(mid, center(l, w))
 		}
 	} else {
 		mid = append(mid, center(gradient("◯ Open-LLMs", true), w))
 	}
-	mid = append(mid, center(sDim.Render("IA no seu PC, só com o processador e a RAM"), w), "")
+	mid = append(mid, "", center(sText2.Render("IA no seu PC, só com o processador e a RAM"), w), "", "")
 	for _, l := range strings.Split(m.inputBox(bw), "\n") {
 		mid = append(mid, center(l, w))
 	}
@@ -190,8 +227,9 @@ func (m *Model) homeView() string {
 	} else {
 		mid = append(mid, center(m.statusText(), w))
 	}
-	tip := lipgloss.NewStyle().Foreground(cWarning).Render("●") + " " + sText2.Render("Dica") + " " + sDim.Render(m.tip)
-	foot := spread(" "+sDim.Render(shortHome(m.r.Home)), sDim.Render(fmt.Sprintf("%s · %s de RAM · open-llms %s ", shortCPU(m.info.CPU), gb(m.info.RAMGB), m.version)), w)
+	tip := lipgloss.NewStyle().Foreground(cWarning).Render("●") + " " + sText.Bold(true).Render("Dica") + "  " + sText2.Render(m.tip)
+	badge := lipgloss.NewStyle().Background(cBrand).Foreground(lipgloss.Color("#ffffff")).Bold(true).Padding(0, 1).Render("open-llms " + m.version)
+	foot := paint(spread(badge+" "+sDim.Render(shortHome(m.r.Home)), sText2.Render(fmt.Sprintf("%s · %s de RAM · %d threads ", shortCPU(m.info.CPU), gb(m.info.RAMGB), m.info.Threads)), w), w, bgPanel)
 
 	lines := make([]string, h)
 	top := max(0, (h-len(mid)-3)/2-1)
@@ -237,10 +275,8 @@ func (m *Model) sessionView() string {
 	if pw == 0 {
 		return leftView
 	}
-	panel := lipgloss.NewStyle().
-		Border(lipgloss.NormalBorder(), false, false, false, true).BorderForeground(cBorder).
-		Padding(1, 2).Width(pw - 1).Height(m.h).MaxHeight(m.h).Render(m.panel(pw - 5))
-	return lipgloss.JoinHorizontal(lipgloss.Top, leftView, panel)
+	panel := lipgloss.NewStyle().Padding(1, 2).Width(pw).Height(m.h).MaxHeight(m.h).Render(m.panel(pw - 4))
+	return lipgloss.JoinHorizontal(lipgloss.Top, leftView, paint(panel, pw, bgPanel))
 }
 
 func (m *Model) sessionKeys() string {
@@ -252,13 +288,14 @@ func (m *Model) sessionKeys() string {
 
 // panel e a coluna da direita: conversa, IA, contexto, velocidade e maquina.
 func (m *Model) panel(w int) string {
-	h := func(s string) string { return sBold.Render(s) }
+	h := func(s string) string { return sAccent.Bold(true).Render(strings.ToUpper(s)) }
 	var b []string
 	title := "Conversa nova"
 	if len(m.msgs) > 0 {
 		title = m.msgs[0].text
 	}
-	b = append(b, gradient("◯ Open-LLMs", true), "", h(cut(strings.ReplaceAll(title, "\n", " "), w)), "")
+	b = append(b, gradient("◯ Open-LLMs", true)+sDim.Render("  "+m.version), "",
+		sBold.Render(cut(strings.ReplaceAll(title, "\n", " "), w)), sDim.Render(fmt.Sprintf("%d mensagens", len(m.msgs))), "")
 	if m.active >= 0 {
 		mo := catalog.Models[m.active]
 		eng := "carregando…"
@@ -311,9 +348,8 @@ func (m *Model) refresh() {
 	var parts []string
 	for i, mm := range m.msgs {
 		if mm.user {
-			box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).
-				BorderForeground(cFocus).Background(cPanel).Foreground(cText).Padding(1, 2).Width(w - 1)
-			parts = append(parts, box.Render(mm.text))
+			txt := lipgloss.NewStyle().Foreground(cText).Width(w - 6).Render(mm.text)
+			parts = append(parts, barBox(txt, w, bgBox, 1))
 			continue
 		}
 		ind := lipgloss.NewStyle().PaddingLeft(2)
@@ -367,8 +403,11 @@ func (m *Model) modal(title string, body []string, w int) string {
 		q = sText.Render(m.q) + sAccent.Render("▏")
 	}
 	head := []string{spread(sBold.Render(title), sDim.Render("esc"), iw), sAccent.Render("› ") + q, ""}
+	inner := paint(strings.Join(append(head, body...), "\n"), iw, bgModal)
+	inner = lipgloss.NewStyle().Padding(1, 1).Render(inner)
+	inner = paint(inner, w-2, bgModal)
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cFocus).
-		Padding(0, 1).Width(w - 2).Render(strings.Join(append(head, body...), "\n"))
+		BorderBackground(lipgloss.Color(bgApp)).Render(inner)
 }
 
 func (m *Model) modelsModal() string {
@@ -403,7 +442,7 @@ func (m *Model) modelsModal() string {
 		line := spread(left, right, iw-1)
 		if k == m.ovCur {
 			sel = len(rows)
-			line = gradient("▌", false) + lipgloss.NewStyle().Background(cActive).Width(iw-1).Render(line)
+			line = gradient("▌", false) + paint(line, iw-1, bgSel)
 		} else {
 			line = " " + line
 		}
@@ -438,7 +477,7 @@ func (m *Model) commandsModal() string {
 	for k, c := range m.commands() {
 		line := spread(sText.Render(c.label), sDim.Render(c.key), iw-1)
 		if k == m.ovCur {
-			line = gradient("▌", false) + lipgloss.NewStyle().Background(cActive).Width(iw-1).Render(line)
+			line = gradient("▌", false) + paint(line, iw-1, bgSel)
 		} else {
 			line = " " + line
 		}
