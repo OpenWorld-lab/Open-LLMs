@@ -101,6 +101,7 @@ type Model struct {
 	pending   string // mensagem que sai assim que a IA carregar
 	confirm   int    // IA a apagar, -1 = nenhuma
 	notice    string
+	upd, updV string // estado da atualizacao (veja updOK...) e versao nova
 	genStart  time.Time
 	genChars  int
 	lastTokS  float64
@@ -206,20 +207,48 @@ func (m *Model) defaultModel() int {
 	return len(catalog.Models) - 1
 }
 
-// updatedMsg chega quando o executavel foi trocado por uma versao mais nova.
-type updatedMsg struct{ v string }
+// updMsg muda o estado da atualizacao mostrado no topo.
+type updMsg struct{ state, v string }
+
+// estados da atualizacao
+const (
+	updOK       = "ok"       // em dia
+	updOffline  = "offline"  // nao deu para conferir
+	updDownload = "baixando" // versao nova sendo baixada
+	updReady    = "pronta"   // baixada: vale ao abrir de novo
+	updFailed   = "falhou"   // nao conseguiu trocar
+)
+
+func checkUpdate(current string) tea.Cmd {
+	return func() tea.Msg {
+		latest, err := update.Latest()
+		if err != nil {
+			return updMsg{updOffline, ""}
+		}
+		if !update.Newer(latest, current) {
+			return updMsg{updOK, ""}
+		}
+		return updMsg{updDownload, latest}
+	}
+}
+
+func installUpdate(v string) tea.Cmd {
+	return func() tea.Msg {
+		exe, err := update.Exe()
+		if err == nil {
+			err = update.Install(v, exe, nil)
+		}
+		if err != nil {
+			return updMsg{updFailed, v}
+		}
+		return updMsg{updReady, v}
+	}
+}
 
 func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.sp.Tick, textarea.Blink}
-	if !update.Disabled() {
-		v := m.version
-		cmds = append(cmds, func() tea.Msg {
-			nv, err := update.Apply(v, nil)
-			if err != nil || nv == "" {
-				return nil
-			}
-			return updatedMsg{nv}
-		})
+	if _, err := update.Parse(m.version); err == nil && !update.Disabled() {
+		cmds = append(cmds, checkUpdate(m.version))
 	}
 	return tea.Batch(cmds...)
 }
@@ -240,10 +269,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.ph == generating || m.ph == loading {
 			m.refresh()
 		}
-	case updatedMsg:
-		if m.notice == "" {
-			m.notice = sOK.Render("Atualizei o Open-LLMs para " + msg.v + ". A versão nova vale quando abrir de novo.")
+	case updMsg:
+		m.upd, m.updV = msg.state, msg.v
+		if msg.state == updDownload {
+			cmds = append(cmds, installUpdate(msg.v))
 		}
+		m.refresh()
 	case progressMsg:
 		if m.active < 0 {
 			break // carregamento ja falhou ou foi cancelado

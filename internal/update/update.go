@@ -124,17 +124,23 @@ func Apply(current string, prog fetch.Progress) (string, error) {
 	if !Newer(latest, current) {
 		return "", nil
 	}
-	exe, err := os.Executable()
+	exe, err := Exe()
 	if err != nil {
-		return "", err
-	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return "", err
 	}
 	if err := Install(latest, exe, prog); err != nil {
 		return "", err
 	}
 	return latest, nil
+}
+
+// Exe e o caminho real do executavel em uso.
+func Exe() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(exe)
 }
 
 // Install baixa a versao tag e coloca no lugar de exe.

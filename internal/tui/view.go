@@ -233,6 +233,9 @@ func (m *Model) homeView() string {
 	if m.homeShown != "" {
 		shown = m.homeShown
 	}
+	if u := m.updText(); u != "" {
+		badge += " " + u + sDim.Render("  ·")
+	}
 	foot := paint(spread(badge+" "+sDim.Render(shown), sText2.Render(fmt.Sprintf("%s · %s de RAM · %d threads ", shortCPU(m.info.CPU), gb(m.info.RAMGB), m.info.Threads)), w), w, bgPanel)
 
 	lines := make([]string, h)
@@ -298,7 +301,7 @@ func (m *Model) panel(w int) string {
 	if len(m.msgs) > 0 {
 		title = m.msgs[0].text
 	}
-	b = append(b, gradient("◯ Open-LLMs", true)+sDim.Render("  "+m.version), "",
+	b = append(b, gradient("◯ Open-LLMs", true)+sDim.Render("  "+m.version), m.updText(),
 		sBold.Render(cut(strings.ReplaceAll(title, "\n", " "), w)), sDim.Render(fmt.Sprintf("%d mensagens", len(m.msgs))), "")
 	if m.active >= 0 {
 		mo := catalog.Models[m.active]
@@ -532,4 +535,21 @@ func place(bg, fg string, w, h int) string {
 func isHeader(l string) bool {
 	t := strings.TrimSpace(ansi.Strip(l))
 	return t != "" && !strings.Contains(t, "●") && t == strings.ToUpper(t)
+}
+
+// updText e o estado da atualizacao, mostrado ao lado da versao.
+func (m *Model) updText() string {
+	switch m.upd {
+	case updOK:
+		return sOK.Render("●") + sDim.Render(" atualizado")
+	case updOffline:
+		return sDim.Render("○ sem internet para conferir atualização")
+	case updDownload:
+		return lipgloss.NewStyle().Foreground(cWarning).Render("● baixando " + m.updV + "…")
+	case updReady:
+		return lipgloss.NewStyle().Foreground(cWarning).Render("● " + m.updV + " baixada: feche e abra de novo")
+	case updFailed:
+		return sErr.Render("● não consegui instalar " + m.updV + " (use open-llms atualizar)")
+	}
+	return ""
 }
