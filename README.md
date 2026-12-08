@@ -5,14 +5,14 @@
 
 ---
 
-O Open-LLMs faz o mesmo que o Ollama: baixa modelos de IA e roda no seu computador. A diferença está em dois pontos:
+O Open-LLMs baixa modelos de IA e roda no seu computador. Dois pontos fazem a diferença:
 
 - **Feito para CPU.** Ele vê quanta RAM o seu PC tem e mostra, para cada IA, se ela cabe ou não.
 - **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Por enquanto roda o Gemma 4 12B. As outras IAs usam o [llama.cpp](https://github.com/ggml-org/llama.cpp) até o nosso motor chegar nelas.
 
 ## A interface
 
-Rode `open-llms` sem nada e abre a interface no terminal, no estilo do OpenCode:
+Rode `open-llms` sem nada e abre a interface no terminal:
 
 ```
 ╭──────────────────────────────────╮╭──────────────────────────────────────────────────────╮
