@@ -1,7 +1,99 @@
-# Open-LLMs
+<p align="center"><img src="https://raw.githubusercontent.com/OpenWorld-lab/Open-Build/main/brand/logo.png" width="96" alt="Open World"></p>
 
-Motor de inferência próprio, escrito do zero em Go, para rodar LLMs **só na CPU**, rápido, em qualquer computador.
+<h1 align="center">Open-LLMs</h1>
+<p align="center"><b>IAs no seu PC, só com o processador e a RAM.</b><br>Escolha no menu, baixe e converse. Sem placa de vídeo, sem conta, sem nuvem.</p>
 
-Primeiro alvo: Gemma 4 12B (GGUF).
+---
 
-Em construção.
+O Open-LLMs faz o mesmo que o Ollama: baixa modelos de IA e roda no seu computador. A diferença está em dois pontos:
+
+- **Feito para CPU.** Ele vê quanta RAM o seu PC tem e mostra, para cada IA, se ela cabe ou não.
+- **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Por enquanto roda o Gemma 4 12B. As outras IAs usam o [llama.cpp](https://github.com/ggml-org/llama.cpp) até o nosso motor chegar nelas.
+
+## O menu
+
+Rode `open-llms` sem nada e aparece a lista:
+
+```
+  ◯ Open-LLMs  IAs no seu PC, so com o processador e a RAM
+  13th Gen Intel(R) Core(TM) i5-13420H · 12 threads · 15,7 GB de RAM · 64,7 GB livres no disco
+
+  MODELO                        TAMANHO   NESTE PC    PONTO FORTE
+
+  GEMMA 4
+▌ Gemma 4 12B                   7,0 GB    ● cabe      A mais esperta da lista: escreve, explica e raciocina muito bem.
+    Gemma 4 E4B                 5,2 GB    ● cabe      Versao media do Gemma 4; segue instrucoes muito bem.
+  ...
+  ↑↓ escolher · Enter abrir · Q sair · ✓ ja baixado
+```
+
+Escolha uma IA para ver o que dá para fazer com ela: conversar no terminal, abrir no navegador (interface web e API compatível com OpenAI) ou apagar do disco. O Gemma 4 12B tem uma opção a mais: conversar no **motor Open-LLMs**.
+
+## Comandos
+
+| Comando | O que faz |
+| --- | --- |
+| `open-llms` | Abre o menu |
+| `open-llms list` | Lista as IAs e mostra quais cabem neste PC |
+| `open-llms pull <id>` | Só baixa a IA |
+| `open-llms run <id>` | Baixa, se precisar, e abre o chat |
+| `open-llms serve <id>` | Interface web e API em `http://localhost:8080` |
+| `open-llms motor gemma4-12b` | Chat no motor próprio (experimental) |
+| `open-llms info` | Mostra CPU, RAM e disco detectados |
+
+Tudo fica em `~/.open-llms`. Para usar outra pasta, defina a variável `OPEN_LLMS_HOME`.
+
+## As IAs
+
+| Família | Modelos | Projeto |
+| --- | --- | --- |
+| Gemma 4 (Google) | 12B, 12B Q3, E4B, E2B | [Open-Gemma4](https://github.com/OpenWorld-lab/Open-Gemma4) |
+| Qwen3 (Alibaba) | 8B, 4B, 1.7B, 0.6B | [Open-Qwen3](https://github.com/OpenWorld-lab/Open-Qwen3) |
+| Llama (Meta) | 3.1 8B, 3.2 3B, 3.2 1B | [Open-Llama](https://github.com/OpenWorld-lab/Open-Llama) |
+| Phi-4 (Microsoft) | mini, mini Q6 | [Open-Phi4](https://github.com/OpenWorld-lab/Open-Phi4) |
+
+Cada família também tem o próprio repositório, com um script de uma linha para quem quer só aquela IA.
+
+## O motor próprio
+
+Medido num i5-13420H com 16 GB, só na CPU, com o Gemma 4 12B (Q4_0, 7 GB):
+
+| | llama.cpp b13081 | Motor Open-LLMs |
+| --- | --- | --- |
+| Geração | 2,11 tokens/s | 1,78 tokens/s (84%) |
+| Leitura do prompt | 20 tokens/s | 2,3 tokens/s |
+
+As respostas saem iguais às do llama.cpp, token por token, com amostragem gulosa. O que já está pronto:
+
+- leitor de GGUF;
+- tokenizador do Gemma 4;
+- atenção deslizante e global;
+- kernels AVX2 em assembly para Q4_0 e Q6_K;
+- divisão de trabalho entre núcleos rápidos e lentos.
+
+O que falta:
+
+- ler o prompt em lote (é por isso que a leitura ainda é lenta);
+- MTP (adivinhar vários tokens de uma vez);
+- kernels NEON para ARM;
+- outras arquiteturas: Qwen3, Llama e Phi.
+
+Por que a geração não passa muito disso: na CPU, a cada token o PC lê o modelo inteiro da RAM. Com 7 GB por token, a velocidade da memória é o teto. Para passar dele, é preciso ler menos bytes por token, e esse é o próximo passo.
+
+## Compilar
+
+Ainda não há executável pronto para baixar. Por enquanto, compile com o [Go](https://go.dev/dl/) 1.27 ou mais novo:
+
+```bash
+git clone https://github.com/OpenWorld-lab/Open-LLMs.git
+cd Open-LLMs
+go build ./cmd/open-llms
+```
+
+Testes: `go test ./...`
+
+## Licença
+
+Código aberto, sob a licença **MIT** ou a **Apache 2.0**, à sua escolha ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)). Cada IA tem a licença do seu fabricante, e o llama.cpp é MIT.
+
+Parte do **Open World — your universe, open source**.
