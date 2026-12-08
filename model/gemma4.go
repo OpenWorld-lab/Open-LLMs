@@ -9,15 +9,15 @@ import (
 )
 
 type layer struct {
-	swa                     bool
-	nKV, headDim            int
-	ropeBase                float64
-	attnNorm, qNorm, kNorm  []float32
-	postAttnNorm, ffnNorm   []float32
-	postFFNNorm             []float32
-	outScale                float32
-	wq, wk, wv, wo          *gguf.Tensor
-	wgate, wup, wdown       *gguf.Tensor
+	swa                    bool
+	nKV, headDim           int
+	ropeBase               float64
+	attnNorm, qNorm, kNorm []float32
+	postAttnNorm, ffnNorm  []float32
+	postFFNNorm            []float32
+	outScale               float32
+	wq, wk, wv, wo         *gguf.Tensor
+	wgate, wup, wdown      *gguf.Tensor
 	// cache de K e V: [slots][nKV*headDim]
 	kc, vc [][]float32
 	slots  int
@@ -37,9 +37,9 @@ type Gemma4 struct {
 	pos                       int
 
 	// buffers de trabalho
-	x, h, q, k, v, att, o      []float32
-	gate, up, logits, scores   []float32
-	xq                         []q8
+	x, h, q, k, v, att, o    []float32
+	gate, up, logits, scores []float32
+	xq                       []q8
 }
 
 func f32Tensor(g *gguf.File, name string) []float32 {
@@ -153,10 +153,10 @@ func Load(g *gguf.File, ctx, threads int) (*Gemma4, error) {
 	return m, nil
 }
 
-func (m *Gemma4) Pos() int    { return m.pos }
-func (m *Gemma4) Ctx() int    { return m.ctx }
-func (m *Gemma4) Reset()      { m.pos = 0 }
-func (m *Gemma4) Vocab() int  { return m.nVocab }
+func (m *Gemma4) Pos() int   { return m.pos }
+func (m *Gemma4) Ctx() int   { return m.ctx }
+func (m *Gemma4) Reset()     { m.pos = 0 }
+func (m *Gemma4) Vocab() int { return m.nVocab }
 
 func rmsnorm(out, x, w []float32, eps float32) {
 	var ss float64

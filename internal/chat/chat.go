@@ -1,4 +1,4 @@
-// Package chat conversa com o Gemma 4 usando o motor proprio do Open-LLMs.
+// Package chat conversa com as IAs usando o motor proprio do Open-LLMs.
 package chat
 
 import (
@@ -26,11 +26,55 @@ type Stats struct {
 type Session struct {
 	g        *gguf.File
 	tk       *tokenizer.Tokenizer
-	m        *model.Gemma4
+	m        model.LM
 	samp     *model.Sampler
+	arch     string
 	endTurn  int32
+	stop     map[int32]bool
 	first    bool
 	Thinking bool
+}
+
+// formato de conversa de cada familia
+type format struct {
+	endTurn  string // token que fecha a vez de cada um
+	stops    []string
+	temp     float64
+	topK     int64
+	topP     float64
+	user     func(msg string, first, thinking bool) string
+	afterEnd string // texto depois do fim da resposta (antes da proxima vez)
+}
+
+var formats = map[string]format{
+	"gemma4": {endTurn: "<turn|>", temp: 1, topK: 64, topP: 0.95, afterEnd: "\n",
+		user: func(msg string, first, thinking bool) string {
+			p := ""
+			if first && thinking {
+				p = "<|turn>system\n<|think|>\n<turn|>\n"
+			}
+			p += "<|turn>user\n" + msg + "<turn|>\n<|turn>model\n"
+			if !thinking {
+				p += "<|channel>thought\n<channel|>"
+			}
+			return p
+		}},
+	"llama": {endTurn: "<|eot_id|>", stops: []string{"<|eom_id|>", "<|end_of_text|>"}, temp: 0.6, topK: 40, topP: 0.9,
+		user: func(msg string, first, thinking bool) string {
+			return "<|start_header_id|>user<|end_header_id|>\n\n" + msg + "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n"
+		}},
+	"qwen3": {endTurn: "<|im_end|>", stops: []string{"<|endoftext|>"}, temp: 0.7, topK: 20, topP: 0.8, afterEnd: "\n",
+		user: func(msg string, first, thinking bool) string {
+			p := "<|im_start|>user\n" + msg + "<|im_end|>\n<|im_start|>assistant\n"
+			if !thinking {
+				p += "<think>\n\n</think>\n\n"
+			}
+			return p
+		}},
+	"phi3": {endTurn: "<|end|>", stops: []string{"<|endoftext|>"}, temp: 0.7, topK: 40, topP: 0.9,
+		user: func(msg string, first, thinking bool) string {
+			return "<|user|>" + msg + "<|end|><|assistant|>"
+		}},
 }
 
 func Open(path string, ctx, threads int) (*Session, error) {
@@ -43,16 +87,32 @@ func Open(path string, ctx, threads int) (*Session, error) {
 		g.Close()
 		return nil, err
 	}
-	m, err := model.Load(g, ctx, threads)
+	arch := g.String("general.architecture")
+	f, ok := formats[arch]
+	if !ok {
+		g.Close()
+		return nil, fmt.Errorf("o motor ainda nao conversa com %q", arch)
+	}
+	m, err := model.Open(g, ctx, threads)
 	if err != nil {
 		g.Close()
 		return nil, err
 	}
-	endTurn, _ := tk.ID("<turn|>")
-	temp := float32(g.Float("general.sampling.temp", 1))
-	topK := int(g.Int("general.sampling.top_k", 64))
-	topP := float32(g.Float("general.sampling.top_p", 0.95))
-	return &Session{g: g, tk: tk, m: m, endTurn: endTurn, first: true,
+	endTurn, ok := tk.ID(f.endTurn)
+	if !ok {
+		g.Close()
+		return nil, fmt.Errorf("token %s nao existe neste modelo", f.endTurn)
+	}
+	stop := map[int32]bool{endTurn: true, tk.EOS: true}
+	for _, st := range f.stops {
+		if id, ok := tk.ID(st); ok {
+			stop[id] = true
+		}
+	}
+	temp := float32(g.Float("general.sampling.temp", f.temp))
+	topK := int(g.Int("general.sampling.top_k", f.topK))
+	topP := float32(g.Float("general.sampling.top_p", f.topP))
+	return &Session{g: g, tk: tk, m: m, arch: arch, endTurn: endTurn, stop: stop, first: true,
 		samp: model.NewSampler(temp, topK, topP, uint64(time.Now().UnixNano()))}, nil
 }
 
@@ -68,24 +128,19 @@ func (s *Session) Reset() { s.m.Reset(); s.first = true }
 // Send manda uma mensagem e chama out com cada pedaco da resposta.
 // Se ctx for cancelado, para no meio e guarda o que ja saiu.
 func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stats, error) {
+	f := formats[s.arch]
 	var prompt string
-	if s.first {
-		if s.Thinking {
-			prompt = "<|turn>system\n<|think|>\n<turn|>\n"
-		}
-	} else {
-		prompt = "\n"
+	if !s.first {
+		prompt = f.afterEnd
 	}
-	prompt += "<|turn>user\n" + line + "<turn|>\n<|turn>model\n"
-	if !s.Thinking {
-		prompt += "<|channel>thought\n<channel|>"
-	}
+	prompt += f.user(line, s.first, s.Thinking)
 	ids := s.tk.Encode(prompt, s.first, true)
-	s.first = false
 	if s.m.Pos()+len(ids)+64 >= s.m.Ctx() {
+		// sem espaco: comeca de novo so com esta mensagem
 		s.m.Reset()
-		ids = s.tk.Encode(strings.TrimPrefix(prompt, "\n"), true, true)
+		ids = s.tk.Encode(f.user(line, true, s.Thinking), true, true)
 	}
+	s.first = false
 	var st Stats
 	t0 := time.Now()
 	var logits []float32
@@ -104,7 +159,7 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 	t1 := time.Now()
 	for s.m.Pos() < s.m.Ctx()-1 {
 		id := s.samp.Sample(logits)
-		if id == s.endTurn || id == s.tk.EOS || ctx.Err() != nil {
+		if s.stop[id] || ctx.Err() != nil {
 			break
 		}
 		st.Tokens++

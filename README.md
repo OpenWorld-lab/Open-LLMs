@@ -10,7 +10,7 @@
 O Open-LLMs baixa modelos de IA e roda no seu computador. Dois pontos fazem a diferença:
 
 - **Feito para CPU.** Ele vê quanta RAM o seu PC tem e mostra, para cada IA, se ela cabe ou não.
-- **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Por enquanto roda o Gemma 4 12B. As outras IAs usam o [llama.cpp](https://github.com/ggml-org/llama.cpp) até o nosso motor chegar nelas.
+- **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Roda o Gemma 4 12B e todas as IAs Qwen3, Llama e Phi-4 da lista. As outras usam o [llama.cpp](https://github.com/ggml-org/llama.cpp) até o nosso motor chegar nelas.
 
 ## A interface
 
@@ -37,7 +37,7 @@ O **Ctrl+K** abre a lista de comandos:
 | `Esc` | parar a resposta no meio |
 | `Ctrl+N` | conversa nova |
 | `Ctrl+O` | abrir a interface web no navegador |
-| `Ctrl+E` | Gemma 4 12B: trocar entre o llama.cpp e o motor Open-LLMs |
+| `Ctrl+E` | IAs com "motor próprio": trocar entre o llama.cpp e o motor Open-LLMs |
 | `Ctrl+D` | no seletor: apagar a IA do disco |
 | `PgUp` `PgDn` | rolar a conversa |
 | `Ctrl+C` | sair |
@@ -53,7 +53,7 @@ O Open-LLMs lembra a última IA usada. Enquanto uma IA está carregada pelo llam
 | `open-llms pull <id>` | Só baixa a IA |
 | `open-llms run <id>` | Baixa, se precisar, e abre o chat |
 | `open-llms serve <id>` | Interface web e API em `http://localhost:8080` |
-| `open-llms motor gemma4-12b` | Chat no motor próprio (experimental) |
+| `open-llms motor qwen3-4b` | Chat no motor próprio (experimental) |
 | `open-llms info` | Mostra CPU, RAM e disco detectados |
 
 Tudo fica em `~/.open-llms`. Para usar outra pasta, defina a variável `OPEN_LLMS_HOME`.
@@ -71,19 +71,32 @@ Cada família também tem o próprio repositório, com um script de uma linha pa
 
 ## O motor próprio
 
-Medido num i5-13420H com 16 GB, só na CPU, com o Gemma 4 12B (Q4_0, 7 GB):
+Roda estas IAs, só na CPU:
 
-| | llama.cpp b13081 | Motor Open-LLMs |
+| Família | Arquitetura | Compressões |
 | --- | --- | --- |
-| Geração | 2,11 tokens/s | 1,78 tokens/s (84%) |
-| Leitura do prompt | 20 tokens/s | 2,3 tokens/s |
+| Gemma 4 12B | atenção deslizante e global | Q4_0, Q6_K |
+| Qwen3 (todas) | GQA, normalização de Q e K | Q4_K, Q6_K, Q8_0 |
+| Llama 3.1 e 3.2 (todas) | GQA, RoPE do Llama 3 | Q4_K, Q6_K |
+| Phi-4 mini (as duas) | QKV juntos, RoPE parcial e longo | Q4_K, Q5_K, Q6_K |
 
-As respostas saem iguais às do llama.cpp, token por token, com amostragem gulosa. O que já está pronto:
+Velocidade de geração num i5-13420H com 16 GB:
+
+| IA | llama.cpp b13081 | Motor Open-LLMs |
+| --- | --- | --- |
+| Gemma 4 12B (Q4_0) | 2,11 tokens/s | 1,78 tokens/s (84%) |
+| Phi-4 mini (Q4_K_M) | 7,1 tokens/s | 6,6 tokens/s (93%) |
+| Llama 3.2 1B (Q4_K_M) | 23 tokens/s | 20 tokens/s (86%) |
+| Qwen3 0.6B (Q8_0) | 29 tokens/s | 26 tokens/s (89%) |
+
+Com amostragem gulosa, as respostas saem iguais às do llama.cpp, token por token. Quando duas palavras estão praticamente empatadas, os dois podem escolher diferente, porque arredondam as contas de um jeito um pouco diferente. O tokenizador foi conferido com o do llama.cpp em textos com acento, emoji, código, números e japonês.
+
+O que já está pronto:
 
 - leitor de GGUF;
-- tokenizador do Gemma 4;
-- atenção deslizante e global;
-- kernels AVX2 em assembly para Q4_0 e Q6_K;
+- tokenizadores do Gemma 4 e BPE por bytes (Llama 3, Qwen3 e Phi-4);
+- atenção deslizante e global, GQA, RoPE normal, NEOX, parcial e longo;
+- kernels AVX2 em assembly para Q4_0, Q8_0, Q4_K, Q5_K e Q6_K;
 - divisão de trabalho entre núcleos rápidos e lentos.
 
 O que falta:
@@ -91,9 +104,9 @@ O que falta:
 - ler o prompt em lote (é por isso que a leitura ainda é lenta);
 - MTP (adivinhar vários tokens de uma vez);
 - kernels NEON para ARM;
-- outras arquiteturas: Qwen3, Llama e Phi.
+- Gemma 4 E2B/E4B e a compressão Q3_K.
 
-Por que a geração não passa muito disso: na CPU, a cada token o PC lê o modelo inteiro da RAM. Com 7 GB por token, a velocidade da memória é o teto. Para passar dele, é preciso ler menos bytes por token, e esse é o próximo passo.
+Por que a geração não passa muito disso: na CPU, a cada token o PC lê o modelo inteiro da RAM, então a velocidade da memória é o teto. Para passar dele, é preciso ler menos bytes por token, e esse é o próximo passo.
 
 ## Instalar
 

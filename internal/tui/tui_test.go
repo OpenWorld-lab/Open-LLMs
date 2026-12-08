@@ -179,7 +179,7 @@ func TestDump(t *testing.T) {
 	save := func(name string, m *Model) { os.WriteFile(filepath.Join(dir, name+".ans"), []byte(m.View()), 0o644) }
 
 	m := newTest(home)
-	m.version = "v0.4.1"
+	m.version = "v0.5.0"
 	m.homeShown = "~/.open-llms"
 	m.tip = tips[0]
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})

@@ -18,9 +18,18 @@ func randRow(r *rand.Rand, n int, t gguf.GGMLType) []byte {
 	}
 	// escalas f16 razoaveis
 	switch t {
+	case gguf.TypeQ8_0:
+		for i := 0; i < len(b); i += 34 {
+			binary.LittleEndian.PutUint16(b[i:], 0x2000+uint16(r.IntN(0x800)))
+		}
 	case gguf.TypeQ4_0:
 		for i := 0; i < len(b); i += 18 {
 			binary.LittleEndian.PutUint16(b[i:], 0x2000+uint16(r.IntN(0x800)))
+		}
+	case gguf.TypeQ4_K, gguf.TypeQ5_K:
+		for i := 0; i < len(b); i += bb {
+			binary.LittleEndian.PutUint16(b[i:], 0x2000+uint16(r.IntN(0x800)))
+			binary.LittleEndian.PutUint16(b[i+2:], 0x1C00+uint16(r.IntN(0x400)))
 		}
 	case gguf.TypeQ6_K:
 		for i := 0; i < len(b); i += 210 {
@@ -49,6 +58,10 @@ func TestDots(t *testing.T) {
 	}
 	xq := make([]q8, n/32)
 	quantizeQ8(x, xq)
+	// compara com o x ja quantizado: o resultado tem de bater quase exato
+	for i := range x {
+		x[i] = xq[i/32].d * float32(xq[i/32].qs[i%32])
+	}
 	for _, tc := range []struct {
 		name string
 		typ  gguf.GGMLType
@@ -56,12 +69,24 @@ func TestDots(t *testing.T) {
 	}{
 		{"q4_0 go", gguf.TypeQ4_0, dotQ4_0Go},
 		{"q4_0 simd", gguf.TypeQ4_0, dotQ4_0},
-		{"q6_k", gguf.TypeQ6_K, dotQ6K},
+		{"q6_k go", gguf.TypeQ6_K, dotQ6KGo},
+		{"q6_k simd", gguf.TypeQ6_K, dotQ6K},
+		{"q4_k go", gguf.TypeQ4_K, dotQ4KGo},
+		{"q4_k simd", gguf.TypeQ4_K, dotQ4K},
+		{"q4_k row", gguf.TypeQ4_K, rowFn(rowQ4K)},
+		{"q6_k row", gguf.TypeQ6_K, rowFn(rowQ6K)},
+		{"q5_k row", gguf.TypeQ5_K, rowFn(rowQ5K)},
+		{"q8_0 go", gguf.TypeQ8_0, dotQ8_0Go},
+		{"q8_0 simd", gguf.TypeQ8_0, dotQ8_0},
+		{"q5_k", gguf.TypeQ5_K, dotQ5K},
 	} {
+		if tc.fn == nil {
+			continue
+		}
 		row := randRow(r, n, tc.typ)
 		want := refDot(tc.typ, row, x)
 		got := float64(tc.fn(row, xq))
-		if math.Abs(got-want) > 0.02*math.Abs(want)+0.05 {
+		if math.Abs(got-want) > 1e-4*math.Abs(want)+1e-3 {
 			t.Errorf("%s: got %v want %v", tc.name, got, want)
 		}
 	}
@@ -85,4 +110,12 @@ func BenchmarkDotQ4_0Go(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		dotQ4_0Go(row, xq)
 	}
+}
+
+func rowFn(f func([]byte, []q8, *aux) float32) func([]byte, []q8) float32 {
+	if f == nil {
+		return nil
+	}
+	p := &Pool{}
+	return func(row []byte, xq []q8) float32 { return f(row, xq, p.prepAux(xq)) }
 }

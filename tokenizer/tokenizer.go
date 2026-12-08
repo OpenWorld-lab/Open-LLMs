@@ -32,11 +32,19 @@ type Tokenizer struct {
 	BOS, EOS int32
 	AddBOS   bool
 	byteTok  [256]int32
+
+	// BPE por bytes (Llama 3, Qwen3, Phi-4)
+	byteLevel    bool
+	pre          int
+	ignoreMerges bool
+	byteEnc      [256]rune
+	byteDec      map[rune]byte
 }
 
 func New(g *gguf.File) (*Tokenizer, error) {
-	if m := g.String("tokenizer.ggml.model"); m != "gemma4" {
-		return nil, fmt.Errorf("tokenizador %q ainda nao suportado", m)
+	model := g.String("tokenizer.ggml.model")
+	if model != "gemma4" && model != "gpt2" {
+		return nil, fmt.Errorf("tokenizador %q ainda nao suportado", model)
 	}
 	t := &Tokenizer{
 		Tokens: g.Strings("tokenizer.ggml.tokens"),
@@ -49,6 +57,27 @@ func New(g *gguf.File) (*Tokenizer, error) {
 	}
 	for i, s := range t.Tokens {
 		t.ids[s] = int32(i)
+	}
+	if model == "gpt2" {
+		t.byteLevel = true
+		t.byteEnc = bytesToUnicode()
+		t.byteDec = map[rune]byte{}
+		for b, r := range t.byteEnc {
+			t.byteDec[r] = byte(b)
+		}
+		switch p := g.String("tokenizer.ggml.pre"); p {
+		case "llama-bpe", "llama3":
+			t.pre, t.ignoreMerges, t.AddBOS = preLlama3, true, true
+		case "qwen2", "deepseek-r1-qwen":
+			t.pre, t.AddBOS = preQwen2, false
+		case "gpt-4o":
+			t.pre, t.AddBOS = preGPT4o, false
+		default:
+			return nil, fmt.Errorf("pre-tokenizador %q ainda nao suportado", p)
+		}
+		if v, ok := g.Meta["tokenizer.ggml.add_bos_token"].(bool); ok {
+			t.AddBOS = v
+		}
 	}
 	for i, m := range g.Strings("tokenizer.ggml.merges") {
 		// o separador e o primeiro espaco ASCII (os tokens usam ▁, nao espaco)
@@ -113,6 +142,9 @@ func (t *Tokenizer) encodePlain(text string, out []int32) []int32 {
 	if text == "" {
 		return out
 	}
+	if t.byteLevel {
+		return t.encodeByteLevel(text, out)
+	}
 	text = strings.ReplaceAll(text, " ", space)
 	// separa em blocos "[^\n]+|[\n]+"
 	for len(text) > 0 {
@@ -154,9 +186,9 @@ func (q bq) Less(i, j int) bool {
 	}
 	return q[i].left < q[j].left
 }
-func (q bq) Swap(i, j int)  { q[i], q[j] = q[j], q[i] }
-func (q *bq) Push(x any)    { *q = append(*q, x.(bigram)) }
-func (q *bq) Pop() any      { o := *q; x := o[len(o)-1]; *q = o[:len(o)-1]; return x }
+func (q bq) Swap(i, j int) { q[i], q[j] = q[j], q[i] }
+func (q *bq) Push(x any)   { *q = append(*q, x.(bigram)) }
+func (q *bq) Pop() any     { o := *q; x := o[len(o)-1]; *q = o[:len(o)-1]; return x }
 
 func (t *Tokenizer) bpe(word string, out []int32) []int32 {
 	var syms []sym
@@ -198,6 +230,14 @@ func (t *Tokenizer) bpe(word string, out []int32) []int32 {
 			out = append(out, id)
 			continue
 		}
+		if t.byteLevel { // cada caractere e um byte da tabela
+			for _, c := range s.s {
+				if id, ok := t.ids[string(c)]; ok {
+					out = append(out, id)
+				}
+			}
+			continue
+		}
 		for j := 0; j < len(s.s); j++ {
 			if bt := t.byteTok[s.s[j]]; bt >= 0 {
 				out = append(out, bt)
@@ -214,6 +254,12 @@ func (t *Tokenizer) Piece(id int32) string {
 		return ""
 	}
 	s := t.Tokens[id]
+	if t.byteLevel {
+		if t.Types[id] == typeNormal {
+			return t.pieceByteLevel(s)
+		}
+		return s
+	}
 	if t.Types[id] == typeByte && len(s) == 6 {
 		var b byte
 		fmt.Sscanf(s, "<0x%02X>", &b)

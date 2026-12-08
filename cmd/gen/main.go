@@ -28,7 +28,7 @@ func main() {
 		panic(err)
 	}
 	tk, _ := tokenizer.New(g)
-	m, err := model.Load(g, 512, *threads)
+	m, err := model.Open(g, 512, *threads)
 	if err != nil {
 		panic(err)
 	}

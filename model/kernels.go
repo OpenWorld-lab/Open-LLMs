@@ -55,6 +55,7 @@ func floats32(b []byte) []float32 {
 type q8 struct {
 	d  float32
 	qs [32]int8
+	s  [2]int16 // soma de cada metade (usada pelas compressoes K)
 }
 
 func quantizeQ8(x []float32, out []q8) {
@@ -75,16 +76,29 @@ func quantizeQ8(x []float32, out []q8) {
 		if d != 0 {
 			id = 1 / d
 		}
+		var s0, s1 int16
 		for j, v := range xs {
-			out[b].qs[j] = int8(math.Round(float64(v * id)))
+			q := int8(math.Round(float64(v * id)))
+			out[b].qs[j] = q
+			if j < 16 {
+				s0 += int16(q)
+			} else {
+				s1 += int16(q)
+			}
 		}
+		out[b].s = [2]int16{s0, s1}
 	}
 }
 
 // ---------- produtos escalares por tipo ----------
 
 // dotQ4_0 pode ser trocado por uma versao SIMD no init().
-var dotQ4_0 = dotQ4_0Go
+var (
+	dotQ4_0 = dotQ4_0Go
+	dotQ8_0 = dotQ8_0Go
+	dotQ4K  = dotQ4KGo
+	dotQ6K  = dotQ6KGo
+)
 
 func dotQ4_0Go(row []byte, xq []q8) float32 {
 	var sum float32
@@ -104,7 +118,7 @@ func dotQ4_0Go(row []byte, xq []q8) float32 {
 	return sum
 }
 
-func dotQ8_0(row []byte, xq []q8) float32 {
+func dotQ8_0Go(row []byte, xq []q8) float32 {
 	var sum float32
 	for b := range xq {
 		blk := row[b*34 : b*34+34]
@@ -119,7 +133,7 @@ func dotQ8_0(row []byte, xq []q8) float32 {
 	return sum
 }
 
-func dotQ6K(row []byte, xq []q8) float32 {
+func dotQ6KGo(row []byte, xq []q8) float32 {
 	var sum float32
 	for b := 0; b < len(row)/210; b++ {
 		blk := row[b*210 : b*210+210]
@@ -179,6 +193,10 @@ func dequantRow(t gguf.GGMLType, row []byte, out []float32) {
 				out[b*32+j] = float32(int8(blk[2+j])) * d
 			}
 		}
+	case gguf.TypeQ4_K:
+		dequantQ4K(row, out)
+	case gguf.TypeQ5_K:
+		dequantQ5K(row, out)
 	case gguf.TypeQ6_K:
 		for b := 0; b < len(out)/256; b++ {
 			blk := row[b*210:]
@@ -215,6 +233,35 @@ func dequantRow(t gguf.GGMLType, row []byte, out []float32) {
 type Pool struct {
 	n    int
 	jobs chan *job
+	aux  aux
+}
+
+// aux guarda, por bloco de x, a escala e as somas ja multiplicadas, para
+// as rotinas SIMD das compressoes K nao precisarem recalcular a cada linha.
+type aux struct {
+	d, dsum []float32 // por bloco de 32
+	d2, dh  []float32 // por metade (16)
+}
+
+// versoes de linha inteira (SIMD), definidas no init de cada arquitetura
+var rowQ4K, rowQ5K, rowQ6K func(row []byte, xq []q8, a *aux) float32
+
+func (p *Pool) prepAux(xq []q8) *aux {
+	a := &p.aux
+	n := len(xq)
+	if cap(a.d) < n {
+		a.d, a.dsum = make([]float32, n), make([]float32, n)
+		a.d2, a.dh = make([]float32, 2*n), make([]float32, 2*n)
+	}
+	a.d, a.dsum, a.d2, a.dh = a.d[:n], a.dsum[:n], a.d2[:2*n], a.dh[:2*n]
+	for b := range xq {
+		d := xq[b].d
+		s0, s1 := float32(xq[b].s[0]), float32(xq[b].s[1])
+		a.d[b], a.dsum[b] = d, d*(s0+s1)
+		a.d2[2*b], a.d2[2*b+1] = d, d
+		a.dh[2*b], a.dh[2*b+1] = d*s0, d*s1
+	}
+	return a
 }
 
 type job struct {
@@ -272,7 +319,7 @@ func (p *Pool) Matvec(w *gguf.Tensor, x []float32, xq []q8, out []float32) {
 	cols := w.Cols()
 	rows := w.Rows()
 	switch w.Type {
-	case gguf.TypeQ4_0, gguf.TypeQ8_0, gguf.TypeQ6_K:
+	case gguf.TypeQ4_0, gguf.TypeQ8_0, gguf.TypeQ6_K, gguf.TypeQ4_K, gguf.TypeQ5_K:
 		xq = xq[:cols/32]
 		quantizeQ8(x, xq)
 		dot := dotQ4_0
@@ -281,6 +328,28 @@ func (p *Pool) Matvec(w *gguf.Tensor, x []float32, xq []q8, out []float32) {
 			dot = dotQ8_0
 		case gguf.TypeQ6_K:
 			dot = dotQ6K
+		case gguf.TypeQ4_K:
+			dot = dotQ4K
+		case gguf.TypeQ5_K:
+			dot = dotQ5K
+		}
+		var row func([]byte, []q8, *aux) float32
+		switch w.Type {
+		case gguf.TypeQ4_K:
+			row = rowQ4K
+		case gguf.TypeQ5_K:
+			row = rowQ5K
+		case gguf.TypeQ6_K:
+			row = rowQ6K
+		}
+		if row != nil {
+			a := p.prepAux(xq)
+			p.For(rows, func(lo, hi int) {
+				for r := lo; r < hi; r++ {
+					out[r] = row(w.Row(r), xq, a)
+				}
+			})
+			return
 		}
 		p.For(rows, func(lo, hi int) {
 			for r := lo; r < hi; r++ {

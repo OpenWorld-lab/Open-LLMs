@@ -125,7 +125,7 @@ var tips = []string{
 	"Ctrl+J pula linha sem enviar a mensagem.",
 	"Bolinha verde no seletor = a IA cabe na sua RAM.",
 	"Com a IA carregada, a API compatível com OpenAI fica em http://127.0.0.1:8080.",
-	"No Gemma 4 12B, Ctrl+E troca para o motor próprio do Open-LLMs.",
+	"Nas IAs marcadas com motor próprio, Ctrl+E troca para o motor do Open-LLMs.",
 	"Ctrl+N começa uma conversa nova e libera a memória da conversa.",
 	"Na primeira vez a IA é baixada; depois abre na hora, mesmo sem internet.",
 }
