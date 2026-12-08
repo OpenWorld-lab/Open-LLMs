@@ -25,12 +25,17 @@ func ProgressBar(label string) func(done, total int64) {
 			}
 		}
 		speed := float64(done) / time.Since(start).Seconds() / (1 << 20)
+		// arquivo pequeno (o proprio open-llms) aparece em MB
+		div, unit := float64(1<<30), " GB"
+		if total > 0 && total < 1<<30 {
+			div, unit = 1<<20, " MB"
+		}
 		tot := "?"
 		if total > 0 {
-			tot = gb(float64(total) / (1 << 30))
+			tot = gb(float64(total) / div)
 		}
 		fmt.Printf("\r  %s %s %s  %s %s  %s   ", Dim(label), bar.String(), cText.fg(fmt.Sprintf("%3.0f%%", frac*100)),
-			cText2.fg(gb(float64(done)/(1<<30))+" / "+tot+" GB"), "", Dim(fmt.Sprintf("%.0f MB/s", speed)))
+			cText2.fg(gb(float64(done)/div)+" / "+tot+unit), "", Dim(fmt.Sprintf("%.0f MB/s", speed)))
 	}
 }
 
