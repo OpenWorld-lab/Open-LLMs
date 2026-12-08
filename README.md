@@ -80,9 +80,25 @@ O que falta:
 
 Por que a geração não passa muito disso: na CPU, a cada token o PC lê o modelo inteiro da RAM. Com 7 GB por token, a velocidade da memória é o teto. Para passar dele, é preciso ler menos bytes por token, e esse é o próximo passo.
 
+## Instalar
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/OpenWorld-lab/Open-LLMs/main/install.ps1 | iex
+```
+
+**Linux e Mac**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/OpenWorld-lab/Open-LLMs/main/install.sh | bash
+```
+
+Depois, abra um terminal novo e digite `open-llms`. Se preferir, baixe o executável direto na página de [releases](https://github.com/OpenWorld-lab/Open-LLMs/releases/latest).
+
 ## Compilar
 
-Ainda não há executável pronto para baixar. Por enquanto, compile com o [Go](https://go.dev/dl/) 1.27 ou mais novo:
+Para compilar você mesmo, use o [Go](https://go.dev/dl/) 1.27 ou mais novo:
 
 ```bash
 git clone https://github.com/OpenWorld-lab/Open-LLMs.git

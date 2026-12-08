@@ -13,6 +13,8 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/ui"
 )
 
+var version = "dev"
+
 const usage = `Open-LLMs: IAs no seu PC, so com o processador e a RAM.
 
   open-llms                 abre o menu
@@ -89,6 +91,8 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
+	case "version", "--version", "-v", "versao":
+		fmt.Println("open-llms " + version)
 	case "-h", "--help", "help", "ajuda":
 		fmt.Printf(usage, home)
 	default:

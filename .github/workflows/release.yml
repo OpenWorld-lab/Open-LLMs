@@ -1,0 +1,44 @@
+name: release
+
+# Ao publicar uma tag v*, compila o open-llms para Windows, Linux e Mac
+# e anexa os executaveis ao release do GitHub.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Testes
+        run: go test ./...
+      - name: Compilar
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -eu
+          VERSION="${GITHUB_REF_NAME}"
+          mkdir -p dist
+          for t in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${t%/*}"; arch="${t#*/}"
+            name="open-llms-${os}-${arch}"
+            ext=""; [ "$os" = windows ] && ext=".exe"
+            GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${name}${ext}" ./cmd/open-llms
+          done
+          cd dist && sha256sum * > SHA256SUMS.txt && ls -la
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "Open-LLMs ${GITHUB_REF_NAME}" \
+            --notes "Baixe o arquivo do seu sistema, ou instale com uma linha (veja o README). Windows: open-llms-windows-amd64.exe. Mac com chip Apple: open-llms-darwin-arm64. Linux: open-llms-linux-amd64."
