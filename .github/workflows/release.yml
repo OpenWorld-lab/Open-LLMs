@@ -1,31 +1,65 @@
 name: release
 
-# Ao publicar uma tag v*, compila o open-llms para Windows, Linux e Mac
-# e anexa os executaveis ao release do GitHub.
+# A cada commit na main, compila o open-llms para Windows, Linux e Mac e
+# publica uma versao nova (sobe o ultimo numero: v0.6.0 -> v0.6.1).
+# Uma tag v* enviada a mao vira a versao com aquele numero.
+# O app confere a ultima versao ao abrir e se atualiza sozinho.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "scripts/prints/**"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# uma publicacao por vez, para dois commits seguidos nao pegarem o mesmo numero
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Testes
-        run: go test ./...
-      - name: Compilar
-        env:
-          CGO_ENABLED: "0"
+      - name: Escolher a versao
+        id: v
         run: |
           set -eu
-          VERSION="${GITHUB_REF_NAME}"
+          git fetch --force --tags
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # commit que ja tem tag de versao e publicado pela execucao da tag
+          if git tag --points-at HEAD | grep -q '^v[0-9]'; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          [ -n "$last" ] || last=v0.0.0
+          IFS=. read -r maj min pat <<< "${last#v}"
+          echo "version=v${maj}.${min}.$((pat + 1))" >> "$GITHUB_OUTPUT"
+      - name: Testes
+        if: steps.v.outputs.skip != '1'
+        run: go test ./...
+      - name: Compilar
+        if: steps.v.outputs.skip != '1'
+        env:
+          CGO_ENABLED: "0"
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -eu
           mkdir -p dist
           for t in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os="${t%/*}"; arch="${t#*/}"
@@ -35,10 +69,15 @@ jobs:
           done
           cd dist && sha256sum * > SHA256SUMS.txt && ls -la
       - name: Publicar release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.v.outputs.skip != '1'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/* \
-            --title "Open-LLMs ${GITHUB_REF_NAME}" \
-            --notes "Baixe o arquivo do seu sistema, ou instale com uma linha (veja o README). Windows: open-llms-windows-amd64.exe. Mac com chip Apple: open-llms-darwin-arm64. Linux: open-llms-linux-amd64."
+          set -eu
+          msg=$(git log -1 --format=%s)
+          gh release create "${VERSION}" dist/* --target "${GITHUB_SHA}" --latest \
+            --title "Open-LLMs ${VERSION}" \
+            --notes "${msg}
+
+          O Open-LLMs se atualiza sozinho ao abrir. Para instalar pela primeira vez, veja o README. Windows: open-llms-windows-amd64.exe. Mac com chip Apple: open-llms-darwin-arm64. Linux: open-llms-linux-amd64."

@@ -27,6 +27,7 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/update"
 )
 
 type phase int
@@ -205,7 +206,23 @@ func (m *Model) defaultModel() int {
 	return len(catalog.Models) - 1
 }
 
-func (m *Model) Init() tea.Cmd { return tea.Batch(m.sp.Tick, textarea.Blink) }
+// updatedMsg chega quando o executavel foi trocado por uma versao mais nova.
+type updatedMsg struct{ v string }
+
+func (m *Model) Init() tea.Cmd {
+	cmds := []tea.Cmd{m.sp.Tick, textarea.Blink}
+	if !update.Disabled() {
+		v := m.version
+		cmds = append(cmds, func() tea.Msg {
+			nv, err := update.Apply(v, nil)
+			if err != nil || nv == "" {
+				return nil
+			}
+			return updatedMsg{nv}
+		})
+	}
+	return tea.Batch(cmds...)
+}
 
 func (m *Model) busy() bool { return m.ph == downloading || m.ph == loading || m.ph == generating }
 
@@ -222,6 +239,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, c)
 		if m.ph == generating || m.ph == loading {
 			m.refresh()
+		}
+	case updatedMsg:
+		if m.notice == "" {
+			m.notice = sOK.Render("Atualizei o Open-LLMs para " + msg.v + ". A versão nova vale quando abrir de novo.")
 		}
 	case progressMsg:
 		if m.active < 0 {

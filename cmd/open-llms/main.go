@@ -12,6 +12,7 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/tui"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/ui"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/update"
 )
 
 var version = "dev"
@@ -25,12 +26,15 @@ const usage = `Open-LLMs: IAs no seu PC, so com o processador e a RAM.
   open-llms serve <id>      interface web e API em http://localhost:8080
   open-llms motor <id>      chat no motor proprio do Open-LLMs (experimental)
   open-llms info            mostra o que foi detectado neste PC
+  open-llms atualizar       instala a ultima versao do Open-LLMs agora
 
 Os arquivos ficam em %s (mude com OPEN_LLMS_HOME).
+O Open-LLMs se atualiza sozinho ao abrir; para desligar, OPEN_LLMS_NO_UPDATE=1.
 `
 
 func main() {
 	ui.Prepare()
+	update.Cleanup()
 	home := sys.Home()
 	os.MkdirAll(home, 0o755)
 	app := struct {
@@ -62,7 +66,25 @@ func main() {
 	case "info":
 		i := app.Info
 		fmt.Printf("CPU: %s (%d threads)\nRAM: %.1f GB\nDisco livre: %.1f GB\nSistema: %s/%s\nPasta: %s\n", i.CPU, i.Threads, i.RAMGB, i.FreeGB, i.OS, i.Arch, home)
+	case "atualizar", "update":
+		if _, err := update.Parse(version); err != nil {
+			fail(fmt.Errorf("esta copia foi compilada a mao (%s); baixe pelo instalador do README", version))
+		}
+		fmt.Println("Versao atual: " + version)
+		v, err := update.Apply(version, ui.ProgressBar("open-llms"))
+		fmt.Println()
+		if err != nil {
+			fail(err)
+		}
+		if v == "" {
+			fmt.Println("Ja esta na ultima versao.")
+		} else {
+			fmt.Println("Pronto: agora e a " + v + ".")
+		}
 	case "run", "serve", "motor", "pull":
+		if !update.Disabled() {
+			go update.Apply(version, nil) // a versao nova vale na proxima vez
+		}
 		if len(args) < 2 {
 			fail(fmt.Errorf("falta o id do modelo (veja: open-llms list)"))
 		}

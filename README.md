@@ -126,6 +126,8 @@ curl -fsSL https://raw.githubusercontent.com/OpenWorld-lab/Open-LLMs/main/instal
 
 Depois, abra um terminal novo e digite `open-llms`. Se preferir, baixe o executável direto na página de [releases](https://github.com/OpenWorld-lab/Open-LLMs/releases/latest).
 
+Você só instala uma vez. Cada mudança no código vira uma versão nova sozinha, e o Open-LLMs confere ao abrir: se tiver versão nova, ele baixa, confere o SHA256 e troca o executável. A versão nova vale na próxima vez que abrir. Para atualizar na hora, use `open-llms atualizar`. Para desligar a atualização automática, defina `OPEN_LLMS_NO_UPDATE=1`.
+
 ## Compilar
 
 Para compilar você mesmo, use o [Go](https://go.dev/dl/) 1.27 ou mais novo:
