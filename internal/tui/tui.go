@@ -1,5 +1,8 @@
-// Package tui e a interface do Open-LLMs no terminal: lista de IAs na lateral,
-// conversa no meio, caixa de texto embaixo e barra de status.
+// Package tui e a interface do Open-LLMs no terminal.
+//
+// Duas telas: a inicial (logo, caixa de texto e dica) e a da conversa
+// (mensagens a esquerda, painel com contexto e maquina a direita).
+// Ctrl+P abre o seletor de IA e Ctrl+K a lista de comandos, por cima da tela.
 package tui
 
 import (
@@ -7,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -35,8 +39,17 @@ const (
 	generating
 )
 
+type overlay int
+
+const (
+	ovNone overlay = iota
+	ovModels
+	ovCommands
+)
+
 type message struct {
 	user     bool
+	model    string
 	text     string
 	think    string
 	stats    string
@@ -60,6 +73,7 @@ type (
 	}
 	doneMsg struct {
 		st  backend.Stats
+		dur time.Duration
 		err error
 	}
 )
@@ -67,13 +81,13 @@ type (
 var prog *tea.Program
 
 type Model struct {
-	r    runner.Runner
-	info sys.Info
+	r       runner.Runner
+	info    sys.Info
+	version string
 
 	w, h      int
-	focusSide bool
-	cursor    int
-	active    int // modelo carregado, -1 = nenhum
+	cur       int // IA escolhida (pode ainda nao estar carregada)
+	active    int // IA carregada, -1 = nenhuma
 	motor     bool
 	be        backend.Backend
 	ph        phase
@@ -83,43 +97,69 @@ type Model struct {
 	loadStart time.Time
 	msgs      []message
 	cancel    context.CancelFunc
-	confirm   string // pergunta pendente na barra de status
+	pending   string // mensagem que sai assim que a IA carregar
+	confirm   int    // IA a apagar, -1 = nenhuma
 	notice    string
 	genStart  time.Time
 	genChars  int
+	lastTokS  float64
+	ctxUsed   int
+	tip       string
 
-	vp   viewport.Model
-	ta   textarea.Model
-	sp   spinner.Model
-	bar  progress.Model
-	md   *glamour.TermRenderer
-	mdW  int
-	side int
+	ov    overlay
+	q     string
+	ovCur int
+
+	vp  viewport.Model
+	ta  textarea.Model
+	sp  spinner.Model
+	bar progress.Model
+	md  *glamour.TermRenderer
+	mdW int
+}
+
+var tips = []string{
+	"Ctrl+P troca de IA a qualquer momento.",
+	"Esc para a resposta no meio.",
+	"Ctrl+J pula linha sem enviar a mensagem.",
+	"Bolinha verde no seletor = a IA cabe na sua RAM.",
+	"Com a IA carregada, a API compatível com OpenAI fica em http://127.0.0.1:8080.",
+	"No Gemma 4 12B, Ctrl+E troca para o motor próprio do Open-LLMs.",
+	"Ctrl+N começa uma conversa nova e libera a memória da conversa.",
+	"Na primeira vez a IA é baixada; depois abre na hora, mesmo sem internet.",
 }
 
 func mkWidgets() (textarea.Model, spinner.Model, viewport.Model, progress.Model) {
 	ta := textarea.New()
-	ta.Placeholder = "Escolha uma IA na lateral e aperte Enter…"
+	ta.Placeholder = "Pergunte qualquer coisa…"
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
 	ta.CharLimit = 0
-	ta.SetHeight(inputH)
+	ta.SetHeight(3)
 	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	ta.FocusedStyle.Placeholder = sDim
 	ta.BlurredStyle.Placeholder = sDim
 	ta.FocusedStyle.Text = sText
 	ta.BlurredStyle.Text = sText2
 	ta.KeyMap.InsertNewline.SetKeys("ctrl+j", "alt+enter")
+	ta.Focus()
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(sAccent))
 	vp := viewport.New(80, 20)
-	vp.KeyMap = viewport.KeyMap{} // rolagem so por PgUp/PgDn (tratado em key)
+	vp.KeyMap = viewport.KeyMap{} // rolagem por PgUp/PgDn (tratado em key)
 	bar := progress.New(progress.WithGradient("#38c8ff", "#1d4ed8"), progress.WithoutPercentage())
 	return ta, sp, vp, bar
 }
 
-func Run(r runner.Runner, info sys.Info) error {
-	m := &Model{r: r, info: info, focusSide: true, active: -1}
+func newModel(r runner.Runner, info sys.Info, version string) *Model {
+	m := &Model{r: r, info: info, version: version, active: -1, confirm: -1}
 	m.ta, m.sp, m.vp, m.bar = mkWidgets()
+	m.cur = m.defaultModel()
+	m.tip = tips[time.Now().Unix()%int64(len(tips))]
+	return m
+}
+
+func Run(r runner.Runner, info sys.Info, version string) error {
+	m := newModel(r, info, version)
 	prog = tea.NewProgram(m, tea.WithAltScreen())
 	_, err := prog.Run()
 	if m.cancel != nil {
@@ -131,9 +171,40 @@ func Run(r runner.Runner, info sys.Info) error {
 	return err
 }
 
-func (m *Model) Init() tea.Cmd { return tea.Batch(m.sp.Tick, textarea.Blink) }
+func (m *Model) lastFile() string { return filepath.Join(m.r.Home, "ultima-ia.txt") }
 
-func (m *Model) sel() catalog.Model { return catalog.Models[m.cursor] }
+// defaultModel: a ultima usada; senao a maior ja baixada que cabe; senao a maior que cabe.
+func (m *Model) defaultModel() int {
+	if b, err := os.ReadFile(m.lastFile()); err == nil {
+		id := strings.TrimSpace(string(b))
+		for i, mo := range catalog.Models {
+			if mo.ID == id {
+				return i
+			}
+		}
+	}
+	best, bestHave := -1, -1
+	for i, mo := range catalog.Models {
+		if mo.Fit(m.info.RAMGB) != 0 {
+			continue
+		}
+		if m.r.HasModel(mo) && (bestHave < 0 || mo.SizeGB > catalog.Models[bestHave].SizeGB) {
+			bestHave = i
+		}
+		if best < 0 || mo.SizeGB > catalog.Models[best].SizeGB {
+			best = i
+		}
+	}
+	switch {
+	case bestHave >= 0:
+		return bestHave
+	case best >= 0:
+		return best
+	}
+	return len(catalog.Models) - 1
+}
+
+func (m *Model) Init() tea.Cmd { return tea.Batch(m.sp.Tick, textarea.Blink) }
 
 func (m *Model) busy() bool { return m.ph == downloading || m.ph == loading || m.ph == generating }
 
@@ -148,24 +219,30 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var c tea.Cmd
 		m.sp, c = m.sp.Update(msg)
 		cmds = append(cmds, c)
+		if m.ph == generating || m.ph == loading {
+			m.refresh()
+		}
 	case progressMsg:
+		if m.active < 0 {
+			break // carregamento ja falhou ou foi cancelado
+		}
 		m.ph, m.pLabel, m.pDone, m.pTotal = downloading, msg.label, msg.done, msg.total
 		if msg.label == "" {
 			m.ph, m.loadStart = loading, time.Now()
 		}
 	case loadedMsg:
 		if msg.err != nil {
-			m.ph, m.active = idle, -1
+			m.ph, m.active, m.pending = idle, -1, ""
 			m.notice = sErr.Render("Não deu certo: " + msg.err.Error())
 			break
 		}
-		m.be, m.ph = msg.be, ready
-		m.msgs = nil
-		m.notice = ""
-		m.focusSide = false
-		m.ta.Placeholder = "Escreva sua mensagem… (Enter envia, Ctrl+J pula linha)"
-		cmds = append(cmds, m.ta.Focus())
-		m.refresh()
+		m.be, m.ph, m.notice, m.ctxUsed = msg.be, ready, "", 0
+		os.WriteFile(m.lastFile(), []byte(catalog.Models[m.active].ID), 0o644)
+		if m.pending != "" {
+			t := m.pending
+			m.pending = ""
+			m.send(t)
+		}
 	case deltaMsg:
 		last := &m.msgs[len(m.msgs)-1]
 		if msg.think {
@@ -180,139 +257,307 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			last.err = msg.err.Error()
 		}
+		var st []string
 		if msg.st.TokS > 0 {
-			last.stats = fmt.Sprintf("%s tok/s · %d tokens", strings.Replace(fmt.Sprintf("%.1f", msg.st.TokS), ".", ",", 1), msg.st.Tokens)
+			m.lastTokS = msg.st.TokS
+			st = append(st, comma(msg.st.TokS)+" tok/s")
+		}
+		if msg.st.Tokens > 0 {
+			st = append(st, fmt.Sprintf("%d tokens", msg.st.Tokens))
+		}
+		st = append(st, comma(msg.dur.Seconds())+" s")
+		last.stats = strings.Join(st, " · ")
+		if msg.st.Ctx > 0 {
+			m.ctxUsed = msg.st.Ctx
 		}
 		last.rendered = m.markdown(last.text)
 		m.ph, m.cancel = ready, nil
 		m.refresh()
 	case tea.KeyMsg:
-		if c, done := m.key(msg); done {
+		c, swallow := m.key(msg)
+		if swallow {
 			return m, c
-		} else if c != nil {
-			cmds = append(cmds, c)
 		}
+		cmds = append(cmds, c)
 	}
 	return m, tea.Batch(cmds...)
 }
 
-// key trata o teclado. done=true quando a tecla nao deve ir para a caixa de texto.
+func comma(x float64) string { return strings.Replace(fmt.Sprintf("%.1f", x), ".", ",", 1) }
+
+// key trata o teclado. swallow=true quando a tecla nao vai para a caixa de texto.
 func (m *Model) key(k tea.KeyMsg) (tea.Cmd, bool) {
 	s := k.String()
-	if m.confirm != "" {
-		if s == "s" || s == "S" || s == "y" {
-			mo := m.sel()
+	if m.confirm >= 0 {
+		mo := catalog.Models[m.confirm]
+		if s == "s" || s == "S" {
 			if err := os.Remove(m.r.ModelPath(mo)); err != nil {
 				m.notice = sErr.Render("Não consegui apagar: " + err.Error())
 			} else {
-				m.notice = sOK.Render(mo.Label + " apagado do disco.")
+				m.notice = sOK.Render(mo.Label + " apagada do disco.")
 			}
 		} else {
 			m.notice = sDim.Render("Nada foi apagado.")
 		}
-		m.confirm = ""
+		m.confirm = -1
 		return nil, true
 	}
-	switch s {
-	case "ctrl+c":
+	if s == "ctrl+c" {
 		return tea.Quit, true
-	case "tab", "shift+tab":
-		m.setFocus(!m.focusSide)
-		return nil, true
+	}
+	if m.ov != ovNone {
+		return m.overlayKey(k), true
+	}
+	switch s {
+	case "ctrl+p":
+		m.open(ovModels)
+	case "ctrl+k":
+		m.open(ovCommands)
 	case "esc":
 		if m.ph == generating && m.cancel != nil {
 			m.cancel()
-		} else {
-			m.setFocus(!m.focusSide)
 		}
-		return nil, true
 	case "pgup":
 		m.vp.HalfViewUp()
-		return nil, true
 	case "pgdown":
 		m.vp.HalfViewDown()
-		return nil, true
 	case "ctrl+n":
-		if m.be != nil && m.ph == ready {
-			m.be.Reset()
-			m.msgs = nil
-			m.notice = sDim.Render("Conversa nova.")
-			m.refresh()
-		}
-		return nil, true
+		m.newChat()
 	case "ctrl+o":
-		if m.be != nil && m.be.URL() != "" {
-			openBrowser(m.be.URL())
-			m.notice = sDim.Render("Abri " + m.be.URL() + " no navegador.")
-		}
-		return nil, true
+		m.openWeb()
 	case "ctrl+e":
-		if m.active >= 0 && catalog.Models[m.active].OwnMotor && !m.busy() {
-			m.cursor = m.active
-			m.motor = !m.motor
-			return m.load(), true
-		}
-		return nil, true
+		m.toggleMotor()
+	case "enter":
+		m.submit()
+	default:
+		var c tea.Cmd
+		m.ta, c = m.ta.Update(k)
+		return c, false
 	}
-	if m.focusSide {
-		switch s {
-		case "up", "k":
-			m.cursor = (m.cursor - 1 + len(catalog.Models)) % len(catalog.Models)
-		case "down", "j":
-			m.cursor = (m.cursor + 1) % len(catalog.Models)
-		case "enter", "right", "l":
-			if m.cursor == m.active && m.be != nil {
-				m.setFocus(false)
-			} else if !m.busy() {
-				m.motor = false
-				return m.load(), true
-			}
-		case "x", "delete":
-			mo := m.sel()
-			if m.r.HasModel(mo) && m.cursor != m.active && !m.busy() {
-				m.confirm = fmt.Sprintf("Apagar %s (%s) do disco? s = sim, outra tecla = não", mo.Label, gb(mo.SizeGB))
-			}
-		}
-		return nil, true
-	}
-	if s == "enter" {
-		return m.send(), true
-	}
-	var c tea.Cmd
-	m.ta, c = m.ta.Update(k)
-	return c, false
+	return nil, true
 }
 
-func (m *Model) setFocus(side bool) {
-	m.focusSide = side
-	if side {
-		m.ta.Blur()
+func (m *Model) open(o overlay) {
+	m.ov, m.q, m.ovCur = o, "", 0
+	if o == ovModels {
+		for i, idx := range m.filtered() {
+			if idx == m.cur {
+				m.ovCur = i
+			}
+		}
+	}
+	m.ta.Blur()
+}
+
+func (m *Model) closeOverlay() {
+	m.ov = ovNone
+	m.ta.Focus()
+}
+
+func (m *Model) overlayKey(k tea.KeyMsg) tea.Cmd {
+	n := 0
+	if m.ov == ovModels {
+		n = len(m.filtered())
 	} else {
-		m.ta.Focus()
+		n = len(m.commands())
+	}
+	switch k.String() {
+	case "esc", "ctrl+p", "ctrl+k":
+		m.closeOverlay()
+	case "up", "ctrl+up":
+		if n > 0 {
+			m.ovCur = (m.ovCur - 1 + n) % n
+		}
+	case "down", "ctrl+down", "tab":
+		if n > 0 {
+			m.ovCur = (m.ovCur + 1) % n
+		}
+	case "backspace":
+		if r := []rune(m.q); len(r) > 0 {
+			m.q, m.ovCur = string(r[:len(r)-1]), 0
+		}
+	case "ctrl+d":
+		if m.ov == ovModels && n > 0 {
+			i := m.filtered()[m.ovCur]
+			if m.r.HasModel(catalog.Models[i]) && i != m.active {
+				m.confirm = i
+				m.closeOverlay()
+			}
+		}
+	case "enter":
+		if n == 0 {
+			break
+		}
+		if m.ov == ovModels {
+			i := m.filtered()[m.ovCur]
+			m.closeOverlay()
+			m.choose(i)
+		} else {
+			c := m.commands()[m.ovCur]
+			m.closeOverlay()
+			c.run()
+		}
+	default:
+		if k.Type == tea.KeyRunes || k.Type == tea.KeySpace {
+			m.q += string(k.Runes)
+			if k.Type == tea.KeySpace {
+				m.q += " "
+			}
+			m.ovCur = 0
+		}
+	}
+	return nil
+}
+
+// filtered devolve os indices das IAs que batem com a busca.
+func (m *Model) filtered() []int {
+	q := strings.ToLower(strings.TrimSpace(m.q))
+	var out []int
+	for i, mo := range catalog.Models {
+		if q == "" || strings.Contains(strings.ToLower(mo.Label+" "+mo.Family+" "+mo.ID), q) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+type command struct {
+	label, key string
+	run        func()
+}
+
+func (m *Model) commands() []command {
+	cs := []command{
+		{"Trocar de IA", "ctrl+p", func() { m.open(ovModels) }},
+		{"Nova conversa", "ctrl+n", m.newChat},
+	}
+	if m.ph == generating {
+		cs = append(cs, command{"Parar a resposta", "esc", func() {
+			if m.cancel != nil {
+				m.cancel()
+			}
+		}})
+	}
+	if m.be != nil && m.be.URL() != "" {
+		cs = append(cs, command{"Abrir a interface web no navegador", "ctrl+o", m.openWeb})
+	}
+	if m.active >= 0 && catalog.Models[m.active].OwnMotor {
+		to := "motor Open-LLMs (experimental)"
+		if m.motor {
+			to = "llama.cpp"
+		}
+		cs = append(cs, command{"Trocar para o " + to, "ctrl+e", m.toggleMotor})
+	}
+	if m.r.HasModel(catalog.Models[m.cur]) && m.cur != m.active {
+		cs = append(cs, command{"Apagar " + catalog.Models[m.cur].Label + " do disco", "", func() { m.confirm = m.cur }})
+	}
+	cs = append(cs, command{"Sair", "ctrl+c", func() { prog.Quit() }})
+	q := strings.ToLower(strings.TrimSpace(m.q))
+	if q == "" {
+		return cs
+	}
+	var out []command
+	for _, c := range cs {
+		if strings.Contains(strings.ToLower(c.label), q) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// choose troca a IA escolhida e ja carrega.
+func (m *Model) choose(i int) {
+	if m.busy() {
+		m.notice = sDim.Render("Espere terminar antes de trocar de IA.")
+		return
+	}
+	m.cur = i
+	if i == m.active && m.be != nil {
+		return
+	}
+	m.motor = false
+	m.load()
+}
+
+func (m *Model) newChat() {
+	if m.ph == generating {
+		return
+	}
+	if m.be != nil {
+		m.be.Reset()
+	}
+	m.msgs, m.ctxUsed, m.notice = nil, 0, ""
+	m.layout()
+}
+
+func (m *Model) openWeb() {
+	if m.be == nil || m.be.URL() == "" {
+		return
+	}
+	u := m.be.URL()
+	switch runtime.GOOS {
+	case "windows":
+		exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
+	case "darwin":
+		exec.Command("open", u).Start()
+	default:
+		exec.Command("xdg-open", u).Start()
+	}
+	m.notice = sDim.Render("Abri " + u + " no navegador.")
+}
+
+func (m *Model) toggleMotor() {
+	if m.active < 0 || !catalog.Models[m.active].OwnMotor || m.busy() {
+		return
+	}
+	m.cur = m.active
+	m.motor = !m.motor
+	m.load()
+}
+
+func (m *Model) submit() {
+	text := strings.TrimSpace(m.ta.Value())
+	if text == "" {
+		return
+	}
+	switch {
+	case m.ph == generating:
+		m.notice = sDim.Render("Espere a resposta terminar (ou Esc para parar).")
+	case m.ph == downloading || m.ph == loading:
+		m.notice = sDim.Render("A IA ainda está carregando.")
+	case m.be != nil && m.active == m.cur:
+		m.ta.Reset()
+		m.send(text)
+	default:
+		// nenhuma IA carregada: carrega a escolhida e envia quando ficar pronta
+		m.ta.Reset()
+		m.pending = text
+		m.load()
 	}
 }
 
-// load baixa (se precisar) e carrega o modelo selecionado.
-func (m *Model) load() tea.Cmd {
+// load baixa (se precisar) e carrega a IA escolhida.
+func (m *Model) load() {
 	if m.be != nil {
 		m.be.Close()
 		m.be = nil
 	}
-	mo := m.sel()
-	m.active, m.msgs, m.notice = m.cursor, nil, ""
+	mo := catalog.Models[m.cur]
+	if m.active != m.cur {
+		m.msgs, m.ctxUsed = nil, 0
+	}
+	m.active, m.notice = m.cur, ""
 	m.ph, m.pLabel, m.pDone, m.pTotal = loading, "", 0, 0
 	m.loadStart = time.Now()
-	m.refresh()
+	m.layout()
 	r, ram, motor := m.r, m.info.RAMGB, m.motor
 	go func() {
 		send := func(label string) func(int64, int64) {
 			return func(d, t int64) { prog.Send(progressMsg{label, d, t}) }
 		}
 		var err error
-		if !motor {
-			if !r.HasEngine() {
-				err = r.InstallEngine(send("Instalando o llama.cpp (só CPU)"))
-			}
+		if !motor && !r.HasEngine() {
+			err = r.InstallEngine(send("Instalando o llama.cpp (só CPU)"))
 		}
 		if err == nil && !r.HasModel(mo) {
 			err = r.InstallModel(mo, send("Baixando "+mo.Label))
@@ -330,16 +575,11 @@ func (m *Model) load() tea.Cmd {
 		}
 		prog.Send(loadedMsg{be: be, err: err})
 	}()
-	return nil
 }
 
-func (m *Model) send() tea.Cmd {
-	text := strings.TrimSpace(m.ta.Value())
-	if text == "" || m.ph != ready || m.be == nil {
-		return nil
-	}
-	m.ta.Reset()
-	m.msgs = append(m.msgs, message{user: true, text: text}, message{})
+func (m *Model) send(text string) {
+	name := catalog.Models[m.active].Label
+	m.msgs = append(m.msgs, message{user: true, text: text}, message{model: name})
 	var hist []backend.Msg
 	for _, mm := range m.msgs[:len(m.msgs)-1] {
 		role := "assistant"
@@ -351,24 +591,12 @@ func (m *Model) send() tea.Cmd {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m.cancel, m.ph, m.genStart, m.genChars = cancel, generating, time.Now(), 0
-	m.notice = ""
+	m.cancel, m.ph, m.genStart, m.genChars, m.notice = cancel, generating, time.Now(), 0, ""
+	m.layout()
 	m.refresh()
-	be := m.be
+	be, t0 := m.be, time.Now()
 	go func() {
 		st, err := be.Send(ctx, hist, func(t string, think bool) { prog.Send(deltaMsg{t, think}) })
-		prog.Send(doneMsg{st, err})
+		prog.Send(doneMsg{st, time.Since(t0), err})
 	}()
-	return nil
-}
-
-func openBrowser(url string) {
-	switch runtime.GOOS {
-	case "windows":
-		exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
-	case "darwin":
-		exec.Command("open", url).Start()
-	default:
-		exec.Command("xdg-open", url).Start()
-	}
 }

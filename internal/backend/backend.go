@@ -30,6 +30,7 @@ type Msg struct {
 type Stats struct {
 	TokS   float64
 	Tokens int
+	Ctx    int // tokens que a conversa ocupa agora
 }
 
 // Delta recebe cada pedaco da resposta; thinking=true para o raciocinio.
@@ -41,14 +42,16 @@ type Backend interface {
 	Close()
 	Engine() string
 	URL() string // interface web e API, ou "" se nao houver
+	CtxMax() int // tamanho maximo da conversa, em tokens
 }
 
 // ---------- llama.cpp ----------
 
 type Llama struct {
-	cmd  *exec.Cmd
-	port int
-	done chan struct{}
+	cmd    *exec.Cmd
+	port   int
+	ctxMax int
+	done   chan struct{}
 }
 
 func freePort() int {
@@ -76,7 +79,7 @@ func StartLlama(r runner.Runner, m catalog.Model, ramGB float64) (*Llama, error)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	l := &Llama{cmd: cmd, port: port, done: make(chan struct{})}
+	l := &Llama{cmd: cmd, port: port, ctxMax: runner.CtxFor(ramGB), done: make(chan struct{})}
 	go func() { cmd.Wait(); close(l.done) }()
 	deadline := time.Now().Add(15 * time.Minute)
 	for time.Now().Before(deadline) {
@@ -100,6 +103,7 @@ func StartLlama(r runner.Runner, m catalog.Model, ramGB float64) (*Llama, error)
 func (l *Llama) URL() string    { return fmt.Sprintf("http://127.0.0.1:%d", l.port) }
 func (l *Llama) Engine() string { return "llama.cpp " + runner.LlamaTag }
 func (l *Llama) Reset()         {}
+func (l *Llama) CtxMax() int    { return l.ctxMax }
 
 func (l *Llama) Close() {
 	if l.cmd.Process != nil {
@@ -150,8 +154,10 @@ func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 				} `json:"delta"`
 			} `json:"choices"`
 			Timings *struct {
-				N    int     `json:"predicted_n"`
-				TokS float64 `json:"predicted_per_second"`
+				N      int     `json:"predicted_n"`
+				TokS   float64 `json:"predicted_per_second"`
+				Prompt int     `json:"prompt_n"`
+				Cache  int     `json:"cache_n"`
 			} `json:"timings"`
 		}
 		if json.Unmarshal([]byte(data), &ch) != nil {
@@ -159,6 +165,7 @@ func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 		}
 		if ch.Timings != nil {
 			st.Tokens, st.TokS = ch.Timings.N, ch.Timings.TokS
+			st.Ctx = ch.Timings.Cache + ch.Timings.Prompt + ch.Timings.N
 		}
 		for _, c := range ch.Choices {
 			if c.Delta.Reasoning == "" && c.Delta.Content == "" {
@@ -196,6 +203,7 @@ func OpenMotor(path string) (*Motor, error) {
 func (m *Motor) Engine() string { return "motor Open-LLMs" }
 func (m *Motor) URL() string    { return "" }
 func (m *Motor) Reset()         { m.s.Reset() }
+func (m *Motor) CtxMax() int    { return m.s.Ctx() }
 func (m *Motor) Close()         { m.s.Close() }
 
 // Send usa so a ultima mensagem: o motor guarda o resto da conversa no cache.
@@ -204,5 +212,5 @@ func (m *Motor) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 		return Stats{}, nil
 	}
 	st, err := m.s.Send(ctx, hist[len(hist)-1].Content, func(t string) { d(t, false) })
-	return Stats{TokS: st.GenTokS, Tokens: st.Tokens}, err
+	return Stats{TokS: st.GenTokS, Tokens: st.Tokens, Ctx: m.s.Pos()}, err
 }

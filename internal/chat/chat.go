@@ -58,6 +58,10 @@ func Open(path string, ctx, threads int) (*Session, error) {
 
 func (s *Session) Close() { s.g.Close() }
 
+// Pos e quantos tokens a conversa ja ocupa; Ctx e o maximo.
+func (s *Session) Pos() int { return s.m.Pos() }
+func (s *Session) Ctx() int { return s.m.Ctx() }
+
 // Reset apaga a conversa.
 func (s *Session) Reset() { s.m.Reset(); s.first = true }
 

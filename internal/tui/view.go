@@ -7,26 +7,49 @@ import (
 
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 )
 
-const inputH = 3
+// Logo em blocos, desenhado para o Open-LLMs.
+var logo = []string{
+	"█▀▀█ █▀▀█ █▀▀▀ █▄ █      █    █    █▀▄▀█ █▀▀▀",
+	"█  █ █▄▄█ █▀▀  █ ▀█ ▀▀▀  █    █    █ ▀ █ ▀▀▀█",
+	"▀▀▀▀ ▀    ▀▀▀▀ ▀  ▀      ▀▀▀▀ ▀▀▀▀ ▀   ▀ ▀▀▀▀",
+}
 
-// layout recalcula os tamanhos quando a janela muda.
-func (m *Model) layout() {
-	m.side = 36
-	if m.w < 100 {
-		m.side = 30
+func (m *Model) home() bool { return len(m.msgs) == 0 }
+
+func (m *Model) panelW() int {
+	switch {
+	case m.w >= 110:
+		return 36
+	case m.w >= 96:
+		return 32
 	}
-	mainW := m.w - m.side
-	m.ta.SetWidth(mainW - 4)
-	m.vp.Width = mainW - 4
-	m.vp.Height = max(3, m.h-1-(inputH+2)-2)
-	m.bar.Width = min(50, mainW-10)
-	if m.mdW != m.vp.Width {
+	return 0
+}
+
+func (m *Model) homeBoxW() int { return min(80, m.w-4) }
+
+// layout acerta os tamanhos para a tela atual.
+func (m *Model) layout() {
+	if m.w == 0 {
+		return
+	}
+	if m.home() {
+		m.ta.SetWidth(m.homeBoxW() - 3)
+	} else {
+		left := m.w - m.panelW()
+		m.ta.SetWidth(left - 4 - 3)
+		m.vp.Width = left - 4
+		m.vp.Height = max(3, m.h-7)
+	}
+	m.bar.Width = min(50, m.homeBoxW()-4)
+	if m.mdW != m.vp.Width && m.vp.Width > 10 {
 		m.mdW = m.vp.Width
-		m.md, _ = glamour.NewTermRenderer(glamour.WithStandardStyle("dark"), glamour.WithWordWrap(m.vp.Width-2))
+		m.md, _ = glamour.NewTermRenderer(glamour.WithStandardStyle("dark"), glamour.WithWordWrap(m.vp.Width-4))
 		for i := range m.msgs {
 			if !m.msgs[i].user && m.msgs[i].rendered != "" {
 				m.msgs[i].rendered = m.markdown(m.msgs[i].text)
@@ -50,95 +73,145 @@ func (m *Model) View() string {
 	if m.w == 0 {
 		return ""
 	}
-	bodyH := m.h - 1
-	border := func(focus bool) lipgloss.Style {
-		c := cBorder
-		if focus {
-			c = cFocus
-		}
-		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(c)
-	}
-	side := border(m.focusSide).Width(m.side - 2).Height(bodyH - 2).MaxHeight(bodyH).Render(m.sidebar(bodyH - 2))
-	mainW := m.w - m.side
-	var content string
-	if len(m.msgs) == 0 {
-		content = lipgloss.NewStyle().Width(m.vp.Width).Height(m.vp.Height).MaxHeight(m.vp.Height).Render(m.welcome())
+	m.layout()
+	var base string
+	if m.home() {
+		base = m.homeView()
 	} else {
-		content = m.vp.View()
+		base = m.sessionView()
 	}
-	chatBox := border(false).Width(mainW - 2).Height(bodyH - inputH - 4).MaxHeight(bodyH - inputH - 2).Padding(0, 1).Render(content)
-	inputBox := border(!m.focusSide && m.be != nil).Width(mainW - 2).Height(inputH).Padding(0, 1).Render(m.ta.View())
-	main := lipgloss.JoinVertical(lipgloss.Left, chatBox, inputBox)
-	return lipgloss.JoinVertical(lipgloss.Left, lipgloss.JoinHorizontal(lipgloss.Top, side, main), m.status())
+	switch m.ov {
+	case ovModels:
+		base = place(base, m.modelsModal(), m.w, m.h)
+	case ovCommands:
+		base = place(base, m.commandsModal(), m.w, m.h)
+	}
+	return base
 }
 
-func (m *Model) sidebar(h int) string {
-	w := m.side - 4
-	var top []string
-	top = append(top,
-		" "+gradient("◯ Open-LLMs", true),
-		" "+sDim.Render("IA no seu PC, só com CPU e RAM"),
-		"",
-		" "+sText2.Render(cut(shortCPU(m.info.CPU), w-1)),
-		" "+sText2.Render(fmt.Sprintf("%s de RAM · %d threads", gb(m.info.RAMGB), m.info.Threads)),
-		" "+sDim.Render(strings.Repeat("─", w-1)),
-	)
-	var rows []string
-	selRow := 0
-	fam := ""
-	for i, mo := range catalog.Models {
-		if mo.Family != fam {
-			fam = mo.Family
-			if len(rows) > 0 {
-				rows = append(rows, "")
-			}
-			rows = append(rows, " "+sDim.Bold(true).Render(strings.ToUpper(fam)))
-		}
-		fit := mo.Fit(m.info.RAMGB)
-		dot := lipgloss.NewStyle().Foreground(fitColor[fit]).Render("●")
-		have := " "
-		if m.r.HasModel(mo) {
-			have = sOK.Render("✓")
-		}
-		size := sDim.Render(strings.Replace(fmt.Sprintf("%4.1fG", mo.SizeGB), ".", ",", 1))
-		nameW := w - 10
-		nameSt := sText2
-		if i == m.active {
-			nameSt = sAccent.Bold(true)
-		}
-		label := mo.Label
-		if i == m.active {
-			label = "▸ " + label
-		}
-		name := nameSt.Render(cut(label, nameW))
-		pad := nameW - lipgloss.Width(name)
-		line := fmt.Sprintf("%s %s%s %s %s", dot, name, strings.Repeat(" ", max(0, pad)), size, have)
-		if i == m.cursor {
-			selRow = len(rows)
-			bg := lipgloss.NewStyle().Background(cActive).Width(w + 1)
-			if !m.focusSide {
-				bg = lipgloss.NewStyle().Width(w + 1)
-			}
-			line = bg.Render(gradient("▌", false) + line)
-		} else {
-			line = " " + line
-		}
-		rows = append(rows, line)
+// modelLine: "Gemma 4 12B · llama.cpp · pronto", mostrada embaixo da caixa de texto.
+func (m *Model) modelLine() string {
+	mo := catalog.Models[m.cur]
+	parts := []string{sAccent.Bold(true).Render(mo.Label)}
+	switch {
+	case m.be != nil && m.active == m.cur:
+		parts = append(parts, sText2.Render(m.be.Engine()))
+	case m.motor && m.active == m.cur:
+		parts = append(parts, sText2.Render("motor Open-LLMs"))
+	case m.r.HasModel(mo):
+		parts = append(parts, sText2.Render("baixada"))
+	default:
+		parts = append(parts, sText2.Render("baixa "+gb(mo.SizeGB)+" na primeira mensagem"))
 	}
-	help := []string{
-		" " + sDim.Render(strings.Repeat("─", w-1)),
-		" " + sKey.Render("↑↓") + sDim.Render(" escolher  ") + sKey.Render("enter") + sDim.Render(" usar"),
-		" " + sKey.Render("x") + sDim.Render(" apagar do disco  ") + sOK.Render("✓") + sDim.Render(" baixado"),
+	fit := mo.Fit(m.info.RAMGB)
+	if fit > 0 {
+		parts = append(parts, lipgloss.NewStyle().Foreground(fitColor[fit]).Render(fitLabel[fit]+" na RAM"))
 	}
-	avail := h - len(top) - len(help)
-	if len(rows) > avail && avail > 0 {
-		start := min(max(0, selRow-avail/2), len(rows)-avail)
-		rows = rows[start : start+avail]
+	return strings.Join(parts, sDim.Render(" · "))
+}
+
+func (m *Model) inputBox(w int) string {
+	content := m.ta.View() + "\n" + m.modelLine()
+	return lipgloss.NewStyle().
+		Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(cFocus).
+		PaddingLeft(1).Width(w - 1).Render(content)
+}
+
+func keys(pairs ...string) string {
+	var out []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		out = append(out, sKey.Render(pairs[i])+" "+sDim.Render(pairs[i+1]))
 	}
-	for len(rows) < avail {
-		rows = append(rows, "")
+	return strings.Join(out, "  ")
+}
+
+// statusText: o que esta acontecendo agora (ou o aviso mais recente).
+func (m *Model) statusText() string {
+	if m.confirm >= 0 {
+		mo := catalog.Models[m.confirm]
+		return lipgloss.NewStyle().Foreground(cWarning).Render(fmt.Sprintf("Apagar %s (%s) do disco? s = sim, outra tecla = não", mo.Label, gb(mo.SizeGB)))
 	}
-	return strings.Join(append(append(top, rows...), help...), "\n")
+	switch m.ph {
+	case downloading:
+		frac := 0.0
+		if m.pTotal > 0 {
+			frac = float64(m.pDone) / float64(m.pTotal)
+		}
+		return m.sp.View() + sText2.Render(fmt.Sprintf(" %s · %.0f%%", m.pLabel, frac*100))
+	case loading:
+		return m.sp.View() + sText2.Render(fmt.Sprintf(" Carregando %s na RAM… %.0f s", catalog.Models[m.cur].Label, time.Since(m.loadStart).Seconds()))
+	case generating:
+		st := " gerando"
+		if d := time.Since(m.genStart).Seconds(); d > 1 && m.genChars > 0 {
+			st += fmt.Sprintf(" · ~%s tok/s", comma(float64(m.genChars)/4/d))
+		}
+		return m.sp.View() + sAccent.Render(st)
+	}
+	return m.notice
+}
+
+func spread(l, r string, w int) string {
+	gap := w - lipgloss.Width(l) - lipgloss.Width(r)
+	if gap < 1 {
+		return ansi.Truncate(l, w, "…")
+	}
+	return l + strings.Repeat(" ", gap) + r
+}
+
+func center(s string, w int) string {
+	return lipgloss.PlaceHorizontal(w, lipgloss.Center, s)
+}
+
+func (m *Model) homeView() string {
+	w, h := m.w, m.h
+	bw := m.homeBoxW()
+	var mid []string
+	if w >= 50 {
+		for _, l := range logo {
+			mid = append(mid, center(gradient(l, false), w))
+		}
+	} else {
+		mid = append(mid, center(gradient("◯ Open-LLMs", true), w))
+	}
+	mid = append(mid, center(sDim.Render("IA no seu PC, só com o processador e a RAM"), w), "")
+	for _, l := range strings.Split(m.inputBox(bw), "\n") {
+		mid = append(mid, center(l, w))
+	}
+	mid = append(mid, center(spread("", keys("enter", "enviar", "ctrl+p", "trocar IA", "ctrl+k", "comandos"), bw), w), "")
+	if m.ph == downloading {
+		frac := 0.0
+		if m.pTotal > 0 {
+			frac = float64(m.pDone) / float64(m.pTotal)
+		}
+		mid = append(mid,
+			center(sText.Render(m.pLabel), w),
+			center(m.bar.ViewAs(frac), w),
+			center(sDim.Render(fmt.Sprintf("%.0f%% · %s de %s · se a internet cair, continua de onde parou", frac*100, gb(float64(m.pDone)/(1<<30)), gb(float64(m.pTotal)/(1<<30)))), w))
+	} else {
+		mid = append(mid, center(m.statusText(), w))
+	}
+	tip := lipgloss.NewStyle().Foreground(cWarning).Render("●") + " " + sText2.Render("Dica") + " " + sDim.Render(m.tip)
+	foot := spread(" "+sDim.Render(shortHome(m.r.Home)), sDim.Render(fmt.Sprintf("%s · %s de RAM · open-llms %s ", shortCPU(m.info.CPU), gb(m.info.RAMGB), m.version)), w)
+
+	lines := make([]string, h)
+	top := max(0, (h-len(mid)-3)/2-1)
+	for i, l := range mid {
+		if top+i < h-3 {
+			lines[top+i] = l
+		}
+	}
+	if h >= 3 {
+		lines[h-3] = center(ansi.Truncate(tip, w-2, "…"), w)
+		lines[h-1] = foot
+	}
+	return strings.Join(lines, "\n")
+}
+
+func shortHome(p string) string {
+	if h, err := homeDir(); err == nil && strings.HasPrefix(p, h) {
+		return "~" + strings.ReplaceAll(p[len(h):], "\\", "/")
+	}
+	return p
 }
 
 func shortCPU(s string) string {
@@ -148,118 +221,135 @@ func shortCPU(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// welcome mostra os detalhes da IA escolhida, o download ou o carregamento.
-func (m *Model) welcome() string {
-	w := m.vp.Width
-	mo := m.sel()
+func (m *Model) sessionView() string {
+	pw := m.panelW()
+	left := m.w - pw
+	var col []string
+	for _, l := range strings.Split(m.vp.View(), "\n") {
+		col = append(col, "  "+l)
+	}
+	col = append(col, "")
+	for _, l := range strings.Split(m.inputBox(left-4), "\n") {
+		col = append(col, "  "+l)
+	}
+	col = append(col, "  "+spread(m.statusText(), m.sessionKeys(), left-4))
+	leftView := lipgloss.NewStyle().Width(left).Height(m.h).MaxHeight(m.h).Render(strings.Join(col, "\n"))
+	if pw == 0 {
+		return leftView
+	}
+	panel := lipgloss.NewStyle().
+		Border(lipgloss.NormalBorder(), false, false, false, true).BorderForeground(cBorder).
+		Padding(1, 2).Width(pw - 1).Height(m.h).MaxHeight(m.h).Render(m.panel(pw - 5))
+	return lipgloss.JoinHorizontal(lipgloss.Top, leftView, panel)
+}
+
+func (m *Model) sessionKeys() string {
+	if m.ph == generating {
+		return keys("esc", "parar", "ctrl+k", "comandos")
+	}
+	return keys("ctrl+p", "trocar IA", "ctrl+n", "nova", "ctrl+k", "comandos")
+}
+
+// panel e a coluna da direita: conversa, IA, contexto, velocidade e maquina.
+func (m *Model) panel(w int) string {
+	h := func(s string) string { return sBold.Render(s) }
 	var b []string
-	switch {
-	case m.ph == downloading:
+	title := "Conversa nova"
+	if len(m.msgs) > 0 {
+		title = m.msgs[0].text
+	}
+	b = append(b, gradient("◯ Open-LLMs", true), "", h(cut(strings.ReplaceAll(title, "\n", " "), w)), "")
+	if m.active >= 0 {
+		mo := catalog.Models[m.active]
+		eng := "carregando…"
+		if m.be != nil {
+			eng = m.be.Engine()
+		}
+		b = append(b, h("IA"), sText2.Render(cut(mo.Label, w)), sDim.Render(cut(eng, w)), "")
+	}
+	if m.be != nil {
+		max := m.be.CtxMax()
 		frac := 0.0
-		if m.pTotal > 0 {
-			frac = float64(m.pDone) / float64(m.pTotal)
+		if max > 0 {
+			frac = float64(m.ctxUsed) / float64(max)
 		}
-		b = append(b, "", sBold.Render(m.pLabel), "",
-			m.bar.ViewAs(frac),
-			sText2.Render(fmt.Sprintf("%.0f%%  ·  %s de %s", frac*100, gb(float64(m.pDone)/(1<<30)), gb(float64(m.pTotal)/(1<<30)))),
-			"", sDim.Render("Se a internet cair, da próxima vez continua de onde parou."))
-		return strings.Join(b, "\n")
-	case m.ph == loading:
-		a := catalog.Models[m.active]
-		b = append(b, "", m.sp.View()+" "+sBold.Render("Carregando "+a.Label+" na RAM…"),
-			sDim.Render(fmt.Sprintf("%.0f s", time.Since(m.loadStart).Seconds())),
-			"", sDim.Render("Os modelos grandes levam até um minuto na primeira vez."))
-		return strings.Join(b, "\n")
-	case m.be != nil && !m.focusSide:
-		a := catalog.Models[m.active]
-		b = append(b, "", gradient(a.Label, true)+sDim.Render("  ·  "+m.be.Engine()), "",
-			sText.Render("Pronto. Escreva sua mensagem na caixa abaixo."), "")
-		if u := m.be.URL(); u != "" {
-			b = append(b, sText2.Render("Interface web e API compatível com OpenAI em ")+sAccent.Render(u),
-				sDim.Render("Ctrl+O abre no navegador."))
-		}
-		if a.OwnMotor {
-			b = append(b, sDim.Render("Ctrl+E troca para o "+map[bool]string{true: "llama.cpp", false: "motor Open-LLMs (experimental)"}[m.motor]+"."))
-		}
-		return strings.Join(b, "\n")
+		b = append(b, h("Contexto"),
+			sText2.Render(fmt.Sprintf("%s de %s tokens", thousands(m.ctxUsed), thousands(max))),
+			meter(frac, w)+" "+sDim.Render(fmt.Sprintf("%.0f%%", frac*100)), "")
 	}
-	fit := mo.Fit(m.info.RAMGB)
-	b = append(b, "",
-		gradient(mo.Label, true)+sDim.Render("  ·  "+mo.Family),
-		lipgloss.NewStyle().Foreground(cText2).Width(w).Render(mo.Strong),
-		"",
-		sDim.Render("Download        ")+sText.Render(gb(mo.SizeGB)),
-		sDim.Render("RAM recomendada ")+sText.Render(fmt.Sprintf("%d GB", mo.MinRAM())),
-		sDim.Render("Neste PC        ")+lipgloss.NewStyle().Foreground(fitColor[fit]).Render("● "+fitLabel[fit]),
-		sDim.Render("Origem          ")+sText2.Render(cut("huggingface.co/"+mo.Repo, w-16)),
-		sDim.Render("Projeto         ")+sText2.Render("github.com/OpenWorld-lab/"+mo.Home),
-		"")
-	switch {
-	case m.cursor == m.active && m.be != nil:
-		b = append(b, sOK.Render("Carregado.")+sDim.Render(" Tab vai para a conversa."))
-	case m.r.HasModel(mo):
-		b = append(b, sOK.Render("✓ Já baixado.")+sDim.Render(" Enter carrega na hora."))
-	default:
-		b = append(b, sText.Render("Enter baixa ("+gb(mo.SizeGB)+") e carrega.")+sDim.Render(" Só na primeira vez."))
+	if m.lastTokS > 0 {
+		b = append(b, h("Velocidade"), sText2.Render(comma(m.lastTokS)+" tok/s")+sDim.Render(" (última)"), "")
 	}
-	if fit == 2 {
-		b = append(b, "", sErr.Width(w).Render("Este PC tem pouca RAM para ele: vai rodar lendo do disco, bem devagar. Prefira um menor."))
-	}
-	if mo.OwnMotor {
-		b = append(b, "", sAccent.Width(w).Render("Também roda no motor próprio do Open-LLMs: depois de carregar, Ctrl+E troca."))
+	b = append(b, h("Este PC"), sText2.Render(cut(shortCPU(m.info.CPU), w)),
+		sDim.Render(fmt.Sprintf("%s de RAM · %d threads", gb(m.info.RAMGB), m.info.Threads)), "")
+	if m.be != nil && m.be.URL() != "" {
+		b = append(b, h("API"), sAccent.Render(cut(m.be.URL(), w)), sDim.Render("compatível com OpenAI"), "")
 	}
 	return strings.Join(b, "\n")
 }
 
+func meter(frac float64, w int) string {
+	n := max(4, w-6)
+	f := min(n, int(frac*float64(n)+0.5))
+	return gradient(strings.Repeat("█", f), false) + lipgloss.NewStyle().Foreground(cActive).Render(strings.Repeat("█", n-f))
+}
+
+func thousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "." + s[i:]
+	}
+	return s
+}
+
 // refresh redesenha a conversa no viewport.
 func (m *Model) refresh() {
-	if len(m.msgs) == 0 {
+	if len(m.msgs) == 0 || m.vp.Width <= 0 {
 		return
 	}
 	w := m.vp.Width
-	name := "IA"
-	if m.active >= 0 {
-		name = catalog.Models[m.active].Label
-	}
 	var parts []string
 	for i, mm := range m.msgs {
 		if mm.user {
 			box := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).
-				BorderForeground(cFocus).PaddingLeft(1).Width(w - 2).Foreground(cText)
+				BorderForeground(cFocus).Background(cPanel).Foreground(cText).Padding(1, 2).Width(w - 1)
 			parts = append(parts, box.Render(mm.text))
 			continue
 		}
-		head := gradient("◯ "+name, true)
+		ind := lipgloss.NewStyle().PaddingLeft(2)
 		var body []string
-		body = append(body, head)
 		streaming := i == len(m.msgs)-1 && m.ph == generating
 		if mm.think != "" {
 			th := strings.TrimSpace(mm.think)
 			if streaming && mm.text == "" {
-				lines := strings.Split(lipgloss.NewStyle().Width(w-2).Render(th), "\n")
+				lines := strings.Split(lipgloss.NewStyle().Width(w-4).Render(th), "\n")
 				if len(lines) > 6 {
 					lines = lines[len(lines)-6:]
 				}
-				body = append(body, sDim.Italic(true).Render("pensando…\n"+strings.Join(lines, "\n")))
+				body = append(body, ind.Render(sDim.Italic(true).Render("Pensando…\n"+strings.Join(lines, "\n"))))
 			} else {
-				body = append(body, sDim.Italic(true).Render(fmt.Sprintf("pensou antes de responder (%d palavras)", len(strings.Fields(th)))))
+				body = append(body, ind.Render(sDim.Italic(true).Render(fmt.Sprintf("Pensou antes de responder (%d palavras)", len(strings.Fields(th))))))
 			}
 		}
 		switch {
 		case mm.rendered != "":
 			body = append(body, mm.rendered)
 		case mm.text != "":
-			body = append(body, lipgloss.NewStyle().Width(w-2).Foreground(cText).Render(mm.text))
+			body = append(body, ind.Render(lipgloss.NewStyle().Width(w-4).Foreground(cText).Render(mm.text)))
 		case streaming && mm.think == "":
-			body = append(body, m.sp.View()+sDim.Render(" lendo a mensagem…"))
+			body = append(body, ind.Render(m.sp.View()+sDim.Render(" lendo a mensagem…")))
 		}
 		if mm.err != "" {
-			body = append(body, sErr.Render("Erro: "+mm.err))
+			body = append(body, ind.Render(sErr.Render("Erro: "+mm.err)))
 		}
+		foot := gradient("▣", false) + " " + sText2.Render(mm.model)
 		if mm.stats != "" {
-			body = append(body, sDim.Render(mm.stats))
+			foot += sDim.Render(" · " + mm.stats)
+		} else if streaming {
+			foot += sDim.Render(" · escrevendo…")
 		}
-		parts = append(parts, strings.Join(body, "\n"))
+		body = append(body, ind.Render(foot))
+		parts = append(parts, strings.Join(body, "\n\n"))
 	}
 	atBottom := m.vp.AtBottom() || m.ph == generating
 	m.vp.SetContent(strings.Join(parts, "\n\n"))
@@ -268,52 +358,122 @@ func (m *Model) refresh() {
 	}
 }
 
-func (m *Model) status() string {
-	badge := lipgloss.NewStyle().Background(cBrand).Foreground(lipgloss.Color("#ffffff")).Bold(true).Padding(0, 1).Render("OPEN-LLMS")
-	var left []string
-	if m.active >= 0 {
-		left = append(left, sText.Render(catalog.Models[m.active].Label))
-		if m.be != nil {
-			left = append(left, sDim.Render(m.be.Engine()))
+// ---------- janelas por cima ----------
+
+func (m *Model) modal(title string, body []string, w int) string {
+	iw := w - 4
+	q := sDim.Render("buscar…")
+	if m.q != "" {
+		q = sText.Render(m.q) + sAccent.Render("▏")
+	}
+	head := []string{spread(sBold.Render(title), sDim.Render("esc"), iw), sAccent.Render("› ") + q, ""}
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cFocus).
+		Padding(0, 1).Width(w - 2).Render(strings.Join(append(head, body...), "\n"))
+}
+
+func (m *Model) modelsModal() string {
+	w := min(78, m.w-4)
+	iw := w - 4
+	idx := m.filtered()
+	var rows []string
+	sel := 0
+	fam := ""
+	for k, i := range idx {
+		mo := catalog.Models[i]
+		if mo.Family != fam {
+			fam = mo.Family
+			if len(rows) > 0 {
+				rows = append(rows, "")
+			}
+			rows = append(rows, sDim.Bold(true).Render(strings.ToUpper(fam)))
 		}
-	}
-	switch m.ph {
-	case downloading:
-		left = append(left, m.sp.View()+sText2.Render(" baixando"))
-	case loading:
-		left = append(left, m.sp.View()+sText2.Render(" carregando"))
-	case generating:
-		st := " gerando"
-		if d := time.Since(m.genStart).Seconds(); d > 1 && m.genChars > 0 {
-			st += fmt.Sprintf(" · ~%.1f tok/s", float64(m.genChars)/4/d)
+		fit := mo.Fit(m.info.RAMGB)
+		tag := ""
+		switch {
+		case i == m.active && m.be != nil:
+			tag = sAccent.Render("em uso")
+		case m.r.HasModel(mo):
+			tag = sOK.Render("✓ baixada")
+		case mo.OwnMotor:
+			tag = sDim.Render("motor próprio")
 		}
-		left = append(left, m.sp.View()+sAccent.Render(st))
-	case ready:
-		left = append(left, sOK.Render("● pronto"))
-	}
-	l := badge + " " + strings.Join(left, sDim.Render(" · "))
-	if m.confirm != "" {
-		l = badge + " " + lipgloss.NewStyle().Foreground(cWarning).Render(m.confirm)
-	} else if m.notice != "" {
-		l += sDim.Render(" · ") + m.notice
-	}
-	var keys []string
-	add := func(k, d string) { keys = append(keys, sKey.Render(k)+sDim.Render(" "+d)) }
-	add("tab", "foco")
-	if m.ph == generating {
-		add("esc", "parar")
-	}
-	if m.be != nil {
-		add("ctrl+n", "nova")
-		if m.be.URL() != "" {
-			add("ctrl+o", "navegador")
+		nameW := iw - 26
+		left := lipgloss.NewStyle().Foreground(fitColor[fit]).Render("●") + " " + sText.Render(cut(mo.Label, nameW))
+		right := sDim.Render(fmt.Sprintf("%7s", gb(mo.SizeGB))) + "  " + tag + strings.Repeat(" ", max(0, 13-lipgloss.Width(tag)))
+		line := spread(left, right, iw-1)
+		if k == m.ovCur {
+			sel = len(rows)
+			line = gradient("▌", false) + lipgloss.NewStyle().Background(cActive).Width(iw-1).Render(line)
+		} else {
+			line = " " + line
 		}
+		rows = append(rows, line)
 	}
-	add("ctrl+c", "sair")
-	r := strings.Join(keys, "  ")
-	gap := m.w - lipgloss.Width(l) - lipgloss.Width(r) - 1
-	if gap < 1 {
-		return cut(l, m.w)
+	if len(idx) == 0 {
+		rows = append(rows, sDim.Render("Nenhuma IA com esse nome."))
 	}
-	return l + strings.Repeat(" ", gap) + r
+	avail := max(4, m.h-16)
+	if len(rows) > avail {
+		start := min(max(0, sel-avail/2), len(rows)-avail)
+		rows = rows[start : start+avail]
+	}
+	body := append(rows, "")
+	if len(idx) > 0 {
+		mo := catalog.Models[idx[m.ovCur]]
+		body = append(body,
+			lipgloss.NewStyle().Foreground(cText2).Width(iw).Render(mo.Strong),
+			sDim.Render(cut(fmt.Sprintf("Baixa %s · pede %d GB de RAM · huggingface.co/%s", gb(mo.SizeGB), mo.MinRAM(), mo.Repo), iw)))
+	}
+	legend := lipgloss.NewStyle().Foreground(cSuccess).Render("●") + sDim.Render(" cabe ") +
+		lipgloss.NewStyle().Foreground(cWarning).Render("●") + sDim.Render(" apertado ") +
+		lipgloss.NewStyle().Foreground(cDanger).Render("●") + sDim.Render(" não cabe")
+	body = append(body, "", spread(keys("↑↓", "escolher", "enter", "usar", "ctrl+d", "apagar"), legend, iw))
+	return m.modal("Escolher IA", body, w)
+}
+
+func (m *Model) commandsModal() string {
+	w := min(64, m.w-4)
+	iw := w - 4
+	var rows []string
+	for k, c := range m.commands() {
+		line := spread(sText.Render(c.label), sDim.Render(c.key), iw-1)
+		if k == m.ovCur {
+			line = gradient("▌", false) + lipgloss.NewStyle().Background(cActive).Width(iw-1).Render(line)
+		} else {
+			line = " " + line
+		}
+		rows = append(rows, line)
+	}
+	if len(rows) == 0 {
+		rows = append(rows, sDim.Render("Nenhum comando com esse nome."))
+	}
+	return m.modal("Comandos", append(rows, "", keys("↑↓", "escolher", "enter", "executar")), w)
+}
+
+// place desenha fg no meio de bg, deixando o fundo apagado.
+func place(bg, fg string, w, h int) string {
+	bl := strings.Split(bg, "\n")
+	for len(bl) < h {
+		bl = append(bl, "")
+	}
+	for i, l := range bl {
+		bl[i] = lipgloss.NewStyle().Foreground(cBorder).Render(ansi.Strip(l))
+	}
+	fl := strings.Split(fg, "\n")
+	fw := lipgloss.Width(fg)
+	x := max(0, (w-fw)/2)
+	y := max(0, (h-len(fl))/2-1)
+	for i, l := range fl {
+		r := y + i
+		if r >= len(bl) {
+			break
+		}
+		left := ansi.Truncate(bl[r], x, "")
+		if lw := ansi.StringWidth(left); lw < x {
+			left += strings.Repeat(" ", x-lw)
+		}
+		right := ansi.TruncateLeft(bl[r], x+fw, "")
+		bl[r] = left + "\x1b[0m" + l + "\x1b[0m" + right
+	}
+	return strings.Join(bl[:h], "\n")
 }

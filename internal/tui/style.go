@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"os"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -97,3 +98,7 @@ func cut(s string, n int) string {
 	}
 	return string(rs[:n-1]) + "…"
 }
+
+var cPanel = lipgloss.Color("#181b20")
+
+func homeDir() (string, error) { return os.UserHomeDir() }

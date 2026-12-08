@@ -12,44 +12,56 @@ O Open-LLMs baixa modelos de IA e roda no seu computador. Dois pontos fazem a di
 
 ## A interface
 
-Rode `open-llms` sem nada e abre a interface no terminal:
+Rode `open-llms` sem nada e abre a interface no terminal. Na tela inicial, é só escrever: a IA escolhida é baixada (na primeira vez), carregada e já responde.
 
 ```
-╭──────────────────────────────────╮╭──────────────────────────────────────────────────────╮
-│ ◯ Open-LLMs                      ││ ┃ Explica o que é RAM em uma frase.                  │
-│ IA no seu PC, só com CPU e RAM   ││                                                      │
-│                                  ││ ◯ Llama 3.2 3B                                       │
-│ Intel Core i5-13420H             ││   A RAM é a memória de curto prazo do computador...  │
-│ 15,7 GB de RAM · 12 threads      ││ 12,4 tok/s · 38 tokens                               │
-│ ───────────────────────────────  ││                                                      │
-│ GEMMA 4                          ││                                                      │
-│ ● Gemma 4 12B             7,0G   ││                                                      │
-│ ● Gemma 4 E2B             3,4G   │╰──────────────────────────────────────────────────────╯
-│ LLAMA                            │╭──────────────────────────────────────────────────────╮
-│▌● ▸ Llama 3.2 3B          2,0G ✓ ││ Escreva sua mensagem… (Enter envia)                  │
-╰──────────────────────────────────╯╰──────────────────────────────────────────────────────╯
- OPEN-LLMS  Llama 3.2 3B · llama.cpp · ● pronto           tab foco  ctrl+n nova  ctrl+c sair
+                 █▀▀█ █▀▀█ █▀▀▀ █▄ █      █    █    █▀▄▀█ █▀▀▀
+                 █  █ █▄▄█ █▀▀  █ ▀█ ▀▀▀  █    █    █ ▀ █ ▀▀▀█
+                 ▀▀▀▀ ▀    ▀▀▀▀ ▀  ▀      ▀▀▀▀ ▀▀▀▀ ▀   ▀ ▀▀▀▀
+                  IA no seu PC, só com o processador e a RAM
+
+        ┃ Pergunte qualquer coisa…
+        ┃
+        ┃ Gemma 4 12B · baixa 7 GB na primeira mensagem
+                                enter enviar  ctrl+p trocar IA  ctrl+k comandos
+
+                  ● Dica Esc para a resposta no meio.
 ```
 
-- **Lateral:** as IAs, com bolinha verde (cabe na sua RAM), amarela (apertado) ou vermelha (não cabe). ✓ = já baixada.
-- **Meio:** a conversa, com a resposta aparecendo enquanto é gerada e a velocidade no fim.
-- **Embaixo:** a caixa de texto e a barra de status.
+Na conversa, as mensagens ficam à esquerda e um painel à direita mostra a IA em uso, quanto da memória da conversa já foi usada, a velocidade e a máquina:
+
+```
+  ┃  Explica o que é RAM em uma frase.                │  ◯ Open-LLMs
+                                                      │
+    A RAM é a memória de curto prazo do computador.   │  IA
+                                                      │  Gemma 4 12B
+    ▣ Gemma 4 12B · 2,1 tok/s · 14 tokens · 7,2 s     │  llama.cpp b13081
+                                                      │
+                                                      │  Contexto
+                                                      │  1.234 de 8.192 tokens
+                                                      │  ████░░░░░░░░░░░░░░░ 15%
+  ┃ Pergunte qualquer coisa…                          │
+  ┃ Gemma 4 12B · llama.cpp b13081                    │  API
+            ctrl+p trocar IA  ctrl+n nova  ctrl+k ... │  http://127.0.0.1:8080
+```
+
+O **Ctrl+P** abre o seletor de IA por cima da tela, com busca. Cada IA tem uma bolinha: verde se cabe na sua RAM, amarela se fica apertado, vermelha se não cabe. ✓ = já baixada.
 
 | Tecla | O que faz |
 | --- | --- |
-| `↑` `↓` | escolher a IA na lateral |
-| `Enter` | na lateral: baixar (se precisar) e carregar; na caixa: enviar |
-| `Tab` | alternar entre a lateral e a conversa |
+| `Enter` | enviar (se nenhuma IA estiver carregada, carrega e envia) |
+| `Ctrl+P` | escolher a IA (digite para buscar) |
+| `Ctrl+K` | lista de comandos |
 | `Ctrl+J` | pular linha na mensagem |
 | `Esc` | parar a resposta no meio |
 | `Ctrl+N` | conversa nova |
-| `Ctrl+O` | abrir a interface web do llama.cpp no navegador |
+| `Ctrl+O` | abrir a interface web no navegador |
 | `Ctrl+E` | Gemma 4 12B: trocar entre o llama.cpp e o motor Open-LLMs |
-| `x` | apagar do disco a IA selecionada |
+| `Ctrl+D` | no seletor: apagar a IA do disco |
 | `PgUp` `PgDn` | rolar a conversa |
 | `Ctrl+C` | sair |
 
-Enquanto uma IA está carregada pelo llama.cpp, ela também fica disponível como API compatível com a da OpenAI em `http://127.0.0.1:8080`.
+O Open-LLMs lembra a última IA usada. Enquanto uma IA está carregada pelo llama.cpp, ela também fica disponível como API compatível com a da OpenAI em `http://127.0.0.1:8080`.
 
 ## Comandos
 

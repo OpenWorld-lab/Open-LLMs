@@ -39,7 +39,7 @@ func main() {
 	}{runner.Runner{Home: home}, sys.Detect(home)}
 	args := os.Args[1:]
 	if len(args) == 0 {
-		if err := tui.Run(app.R, app.Info); err != nil {
+		if err := tui.Run(app.R, app.Info, version); err != nil {
 			fail(err)
 		}
 		return
