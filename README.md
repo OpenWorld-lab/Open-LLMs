@@ -7,10 +7,11 @@
 
 <p align="center"><img src="docs/img/1-inicio.png" width="820" alt="Tela inicial do Open-LLMs"></p>
 
-O Open-LLMs baixa modelos de IA e roda no seu computador. Dois pontos fazem a diferença:
+O Open-LLMs baixa modelos de IA e roda no seu computador. Três pontos fazem a diferença:
 
 - **Feito para CPU.** Ele vê quanta RAM o seu PC tem e mostra, para cada IA, se ela cabe ou não.
-- **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Roda o Gemma 4 12B e todas as IAs Qwen3, Llama e Phi-4 da lista. As outras usam o [llama.cpp](https://github.com/ggml-org/llama.cpp) até o nosso motor chegar nelas.
+- **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Roda 12 das 13 IAs da lista: todos os Gemma 4 (12B, E4B e E2B), Qwen3, Llama e Phi-4. Só o Gemma 4 12B Q3 ainda usa o [llama.cpp](https://github.com/ggml-org/llama.cpp), até o nosso motor ler a compressão Q3_K.
+- **Sempre atualizado.** Você instala uma vez. Cada mudança no código vira uma versão nova, e o app se atualiza sozinho ao abrir.
 
 ## A interface
 
