@@ -244,6 +244,15 @@ type aux struct {
 }
 
 // versoes de linha inteira (SIMD), definidas no init de cada arquitetura
+// dotF16 faz o produto de uma linha F16 com x em float (SIMD no init)
+var dotF16 = func(row []byte, x []float32) float32 {
+	var s float32
+	for i, v := range x {
+		s += f16(row[2*i:]) * v
+	}
+	return s
+}
+
 var rowQ4K, rowQ5K, rowQ6K func(row []byte, xq []q8, a *aux) float32
 
 func (p *Pool) prepAux(xq []q8) *aux {
@@ -354,6 +363,12 @@ func (p *Pool) Matvec(w *gguf.Tensor, x []float32, xq []q8, out []float32) {
 		p.For(rows, func(lo, hi int) {
 			for r := lo; r < hi; r++ {
 				out[r] = dot(w.Row(r), xq)
+			}
+		})
+	case gguf.TypeF16:
+		p.For(rows, func(lo, hi int) {
+			for r := lo; r < hi; r++ {
+				out[r] = dotF16(w.Row(r), x)
 			}
 		})
 	default:

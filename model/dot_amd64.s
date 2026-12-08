@@ -676,3 +676,30 @@ k6done:
 	VZEROUPPER
 	MOVSS X0, ret+40(FP)
 	RET
+
+// func dotF16AVX2(row *byte, x *float32, n int) float32  (n multiplo de 8)
+TEXT ·dotF16AVX2(SB), NOSPLIT, $0-28
+	MOVQ row+0(FP), SI
+	MOVQ x+8(FP), DI
+	MOVQ n+16(FP), CX
+	SHRQ $3, CX
+	VXORPS Y0, Y0, Y0
+	TESTQ CX, CX
+	JZ f16done
+
+f16loop:
+	VCVTPH2PS (SI), Y1
+	VFMADD231PS (DI), Y1, Y0
+	ADDQ $16, SI
+	ADDQ $32, DI
+	DECQ CX
+	JNZ f16loop
+
+f16done:
+	VEXTRACTF128 $1, Y0, X1
+	VADDPS X1, X0, X0
+	VHADDPS X0, X0, X0
+	VHADDPS X0, X0, X0
+	VZEROUPPER
+	MOVSS X0, ret+24(FP)
+	RET

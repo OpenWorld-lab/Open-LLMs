@@ -18,6 +18,11 @@ type layer struct {
 	outScale               float32
 	wq, wk, wv, wo         *gguf.Tensor
 	wgate, wup, wdown      *gguf.Tensor
+	nFF                    int
+	hasKV                  bool // false: reaproveita o cache de uma camada anterior (E2B/E4B)
+	// entrada por camada (E2B/E4B)
+	inpGate, proj *gguf.Tensor
+	postNorm      []float32
 	// cache de K e V: [slots][nKV*headDim]
 	kc, vc [][]float32
 	slots  int
@@ -35,6 +40,12 @@ type Gemma4 struct {
 	outNorm                   []float32
 	layers                    []layer
 	pos                       int
+
+	// entradas por camada (E2B/E4B): um vetor pequeno por camada vindo do token
+	nPL                  int
+	plTok, plProj        *gguf.Tensor
+	plNorm               []float32
+	ple, plRaw, plg, plp []float32
 
 	// buffers de trabalho
 	x, h, q, k, v, att, o    []float32
@@ -59,15 +70,11 @@ func Load(g *gguf.File, ctx, threads int) (*Gemma4, error) {
 	if a := g.String("general.architecture"); a != "gemma4" {
 		return nil, fmt.Errorf("arquitetura %q ainda nao suportada (so gemma4)", a)
 	}
-	if g.Int("gemma4.embedding_length_per_layer_input", 0) != 0 || g.Int("gemma4.attention.shared_kv_layers", 0) != 0 {
-		return nil, fmt.Errorf("variantes E2B/E4B do Gemma 4 ainda nao suportadas")
-	}
 	m := &Gemma4{
 		G:       g,
 		Pool:    NewPool(threads),
 		nEmbd:   int(g.Int("gemma4.embedding_length", 0)),
 		nHead:   int(g.Int("gemma4.attention.head_count", 0)),
-		nFF:     int(g.Int("gemma4.feed_forward_length", 0)),
 		nLayer:  int(g.Int("gemma4.block_count", 0)),
 		window:  int(g.Int("gemma4.attention.sliding_window", 1024)),
 		eps:     float32(g.Float("gemma4.attention.layer_norm_rms_epsilon", 1e-6)),
@@ -85,6 +92,27 @@ func Load(g *gguf.File, ctx, threads int) (*Gemma4, error) {
 
 	swaPat := g.Ints("gemma4.attention.sliding_window_pattern")
 	kvHeads := g.Ints("gemma4.attention.head_count_kv")
+	if len(kvHeads) == 0 { // um valor so para todas as camadas
+		n := g.Int("gemma4.attention.head_count_kv", int64(m.nHead))
+		kvHeads = make([]int64, m.nLayer)
+		for i := range kvHeads {
+			kvHeads[i] = n
+		}
+	}
+	kvFrom := m.nLayer - int(g.Int("gemma4.attention.shared_kv_layers", 0))
+	m.nPL = int(g.Int("gemma4.embedding_length_per_layer_input", 0))
+	if m.nPL > 0 {
+		m.plTok = g.Tensors["per_layer_token_embd.weight"]
+		m.plProj = g.Tensors["per_layer_model_proj.weight"]
+		m.plNorm = f32Tensor(g, "per_layer_proj_norm.weight")
+		if m.plTok == nil || m.plProj == nil || m.plNorm == nil {
+			return nil, fmt.Errorf("entradas por camada incompletas no arquivo")
+		}
+		m.ple = make([]float32, m.nPL*m.nLayer)
+		m.plRaw = make([]float32, m.nPL*m.nLayer)
+		m.plg = make([]float32, m.nPL)
+		m.plp = make([]float32, m.nEmbd)
+	}
 	hdFull := int(g.Int("gemma4.attention.key_length", 0))
 	hdSWA := int(g.Int("gemma4.attention.key_length_swa", 0))
 	baseFull := g.Float("gemma4.rope.freq_base", 1e6)
@@ -119,14 +147,39 @@ func Load(g *gguf.File, ctx, threads int) (*Gemma4, error) {
 		L.wgate = g.Tensors[p+"ffn_gate.weight"]
 		L.wup = g.Tensors[p+"ffn_up.weight"]
 		L.wdown = g.Tensors[p+"ffn_down.weight"]
-		if L.wq == nil || L.wk == nil || L.wo == nil || L.wgate == nil {
+		L.hasKV = i < kvFrom
+		if L.wq == nil || (L.hasKV && L.wk == nil) || L.wo == nil || L.wgate == nil {
 			return nil, fmt.Errorf("camada %d incompleta no arquivo", i)
+		}
+		L.nFF = L.wgate.Rows()
+		m.nFF = max(m.nFF, L.nFF)
+		if m.nPL > 0 {
+			L.inpGate = g.Tensors[p+"inp_gate.weight"]
+			L.proj = g.Tensors[p+"proj.weight"]
+			L.postNorm = f32Tensor(g, p+"post_norm.weight")
+			if L.inpGate == nil || L.proj == nil {
+				return nil, fmt.Errorf("camada %d sem entrada propria", i)
+			}
 		}
 		L.slots = ctx
 		if L.swa && m.window < ctx {
 			L.slots = m.window
 		}
 		kvDim := L.nKV * L.headDim
+		if !L.hasKV {
+			// le o cache da ultima camada com cache proprio do mesmo tipo
+			src := kvFrom - 1
+			if L.swa {
+				src = kvFrom - 2
+			}
+			S := &m.layers[src]
+			if S.swa != L.swa || S.headDim != L.headDim || S.nKV != L.nKV {
+				return nil, fmt.Errorf("camada %d: cache compartilhado incompativel", i)
+			}
+			L.kc, L.vc, L.slots = S.kc, S.vc, S.slots
+			maxQ = max(maxQ, m.nHead*L.headDim)
+			continue
+		}
 		L.kc = make([][]float32, L.slots)
 		L.vc = make([][]float32, L.slots)
 		backK := make([]float32, L.slots*kvDim)
@@ -210,6 +263,21 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 	for i := range x {
 		x[i] *= sc
 	}
+	if m.nPL > 0 {
+		// entrada de cada camada = proj(x) normalizado + tabela do token, tudo / raiz(2)
+		dequantRow(m.plTok.Type, m.plTok.Row(int(tok)), m.plRaw)
+		m.Pool.Matvec(m.plProj, x, m.xq, m.ple)
+		inv2 := float32(1 / math.Sqrt2)
+		rawSc := float32(math.Sqrt(float64(m.nPL))) * inv2
+		for l := 0; l < m.nLayer; l++ {
+			seg := m.ple[l*m.nPL : (l+1)*m.nPL]
+			rmsnorm(seg, seg, m.plNorm, m.eps*float32(m.nEmbd))
+			raw := m.plRaw[l*m.nPL : (l+1)*m.nPL]
+			for i := range seg {
+				seg[i] = seg[i]*inv2 + raw[i]*rawSc
+			}
+		}
+	}
 
 	for li := range m.layers {
 		L := &m.layers[li]
@@ -222,11 +290,13 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 		k := m.k[:kvDim]
 		v := m.v[:kvDim]
 		m.Pool.Matvec(L.wq, m.h, m.xq, q)
-		m.Pool.Matvec(L.wk, m.h, m.xq, k)
-		if L.wv != nil {
-			m.Pool.Matvec(L.wv, m.h, m.xq, v)
-		} else {
-			copy(v, k)
+		if L.hasKV {
+			m.Pool.Matvec(L.wk, m.h, m.xq, k)
+			if L.wv != nil {
+				m.Pool.Matvec(L.wv, m.h, m.xq, v)
+			} else {
+				copy(v, k)
+			}
 		}
 		var factors []float32
 		if !L.swa {
@@ -237,16 +307,18 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 			rmsnorm(qh, qh, L.qNorm, m.eps)
 			rope(qh, pos, L.ropeBase, factors)
 		}
-		for hh := 0; hh < L.nKV; hh++ {
+		for hh := 0; hh < L.nKV && L.hasKV; hh++ {
 			kh := k[hh*hd : (hh+1)*hd]
 			vh := v[hh*hd : (hh+1)*hd]
 			rmsnorm(kh, kh, L.kNorm, m.eps)
 			rope(kh, pos, L.ropeBase, factors)
 			rmsnorm(vh, vh, nil, m.eps)
 		}
-		slot := pos % L.slots
-		copy(L.kc[slot], k)
-		copy(L.vc[slot], v)
+		if L.hasKV {
+			slot := pos % L.slots
+			copy(L.kc[slot], k)
+			copy(L.vc[slot], v)
+		}
 
 		// atencao (escala 1.0: q e k ja normalizados)
 		first := 0
@@ -300,15 +372,34 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 
 		// FFN: down(gelu(gate) * up)
 		rmsnorm(m.h, x, L.ffnNorm, m.eps)
-		m.Pool.Matvec(L.wgate, m.h, m.xq, m.gate)
-		m.Pool.Matvec(L.wup, m.h, m.xq, m.up)
-		for i := range m.gate {
-			m.gate[i] = geluTanh(m.gate[i]) * m.up[i]
+		gate, up := m.gate[:L.nFF], m.up[:L.nFF]
+		m.Pool.Matvec(L.wgate, m.h, m.xq, gate)
+		m.Pool.Matvec(L.wup, m.h, m.xq, up)
+		for i := range gate {
+			gate[i] = geluTanh(gate[i]) * up[i]
 		}
-		m.Pool.Matvec(L.wdown, m.gate, m.xq, m.o)
+		m.Pool.Matvec(L.wdown, gate, m.xq, m.o)
 		rmsnorm(m.o, m.o, L.postFFNNorm, m.eps)
 		for i := range x {
-			x[i] = (x[i] + m.o[i]) * L.outScale
+			x[i] += m.o[i]
+		}
+		if m.nPL > 0 {
+			// x += norm(proj(gelu(gate(x)) * entrada_da_camada))
+			m.Pool.Matvec(L.inpGate, x, m.xq, m.plg)
+			pl := m.ple[li*m.nPL : (li+1)*m.nPL]
+			for i := range m.plg {
+				m.plg[i] = geluTanh(m.plg[i]) * pl[i]
+			}
+			m.Pool.Matvec(L.proj, m.plg, m.xq, m.plp)
+			rmsnorm(m.plp, m.plp, L.postNorm, m.eps)
+			for i := range x {
+				x[i] += m.plp[i]
+			}
+		}
+		if L.outScale != 1 {
+			for i := range x {
+				x[i] *= L.outScale
+			}
 		}
 	}
 	m.pos++

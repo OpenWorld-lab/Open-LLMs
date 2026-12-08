@@ -119,3 +119,19 @@ func rowFn(f func([]byte, []q8, *aux) float32) func([]byte, []q8) float32 {
 	p := &Pool{}
 	return func(row []byte, xq []q8) float32 { return f(row, xq, p.prepAux(xq)) }
 }
+
+func TestDotF16(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	const n = 1539 // forca o resto fora do SIMD
+	row := make([]byte, 2*n)
+	x := make([]float32, n)
+	var want float64
+	for i := range x {
+		x[i] = float32(r.NormFloat64())
+		binary.LittleEndian.PutUint16(row[2*i:], 0x3000+uint16(r.IntN(0x1000)))
+		want += float64(f16(row[2*i:])) * float64(x[i])
+	}
+	if got := float64(dotF16(row, x)); math.Abs(got-want) > 1e-3*math.Abs(want)+1e-3 {
+		t.Errorf("f16: got %v want %v", got, want)
+	}
+}

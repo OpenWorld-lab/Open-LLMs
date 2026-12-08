@@ -29,6 +29,9 @@ func dotQ5KRowAVX2(row *byte, xq *q8, xd, xdsum *float32, nb int) float32
 //go:noescape
 func dotQ6KRowAVX2(row *byte, xq *q8, xd2, xdh *float32, nb int) float32
 
+//go:noescape
+func dotF16AVX2(row *byte, x *float32, n int) float32
+
 var hasAVX2 = cpu.X86.HasAVX2 && cpu.X86.HasFMA
 
 func init() {
@@ -55,6 +58,18 @@ func init() {
 		nb := len(row) / 144
 		_, _ = xq[nb*8-1], a.dsum[nb*8-1]
 		return dotQ4KRowAVX2(&row[0], &xq[0], &a.d[0], &a.dsum[0], nb)
+	}
+	dotF16 = func(row []byte, x []float32) float32 {
+		n := len(x) &^ 7
+		var s float32
+		if n > 0 {
+			_ = row[2*n-1]
+			s = dotF16AVX2(&row[0], &x[0], n)
+		}
+		for i := n; i < len(x); i++ {
+			s += f16(row[2*i:]) * x[i]
+		}
+		return s
 	}
 	rowQ5K = func(row []byte, xq []q8, a *aux) float32 {
 		nb := len(row) / 176

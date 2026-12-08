@@ -21,8 +21,8 @@ func (m Model) MinRAM() int { return int(math.Ceil(m.SizeGB*1.4 + 4)) }
 var Models = []Model{
 	{ID: "gemma4-12b", Family: "Gemma 4", Label: "Gemma 4 12B", Repo: "google/gemma-4-12B-it-qat-q4_0-gguf", File: "gemma-4-12b-it-qat-q4_0.gguf", SizeGB: 7.0, Strong: "A mais esperta da lista: escreve, explica e raciocina muito bem.", OwnMotor: true, Home: "Open-Gemma4"},
 	{ID: "gemma4-12b-q3", Family: "Gemma 4", Label: "Gemma 4 12B (Q3, mais leve)", Repo: "unsloth/gemma-4-12b-it-GGUF", File: "gemma-4-12b-it-Q3_K_M.gguf", SizeGB: 5.7, Strong: "O mesmo 12B, comprimido para caber em 12 GB de RAM.", Home: "Open-Gemma4"},
-	{ID: "gemma4-e4b", Family: "Gemma 4", Label: "Gemma 4 E4B", Repo: "google/gemma-4-E4B-it-qat-q4_0-gguf", File: "gemma-4-E4B_q4_0-it.gguf", SizeGB: 5.2, Strong: "Versao media do Gemma 4; segue instrucoes muito bem.", Home: "Open-Gemma4"},
-	{ID: "gemma4-e2b", Family: "Gemma 4", Label: "Gemma 4 E2B", Repo: "google/gemma-4-E2B-it-qat-q4_0-gguf", File: "gemma-4-E2B_q4_0-it.gguf", SizeGB: 3.4, Strong: "O Gemma 4 pequeno: roda em PC com pouca RAM.", Home: "Open-Gemma4"},
+	{ID: "gemma4-e4b", Family: "Gemma 4", Label: "Gemma 4 E4B", Repo: "google/gemma-4-E4B-it-qat-q4_0-gguf", File: "gemma-4-E4B_q4_0-it.gguf", SizeGB: 5.2, Strong: "Versao media do Gemma 4; segue instrucoes muito bem.", OwnMotor: true, Home: "Open-Gemma4"},
+	{ID: "gemma4-e2b", Family: "Gemma 4", Label: "Gemma 4 E2B", Repo: "google/gemma-4-E2B-it-qat-q4_0-gguf", File: "gemma-4-E2B_q4_0-it.gguf", SizeGB: 3.4, Strong: "O Gemma 4 pequeno: roda em PC com pouca RAM.", OwnMotor: true, Home: "Open-Gemma4"},
 
 	{ID: "qwen3-8b", Family: "Qwen3", Label: "Qwen3 8B", Repo: "Qwen/Qwen3-8B-GGUF", File: "Qwen3-8B-Q4_K_M.gguf", SizeGB: 5.03, Strong: "Melhor qualidade geral da faixa; bom em codigo e raciocinio.", OwnMotor: true, Home: "Open-Qwen3"},
 	{ID: "qwen3-4b", Family: "Qwen3", Label: "Qwen3 4B", Repo: "Qwen/Qwen3-4B-GGUF", File: "Qwen3-4B-Q4_K_M.gguf", SizeGB: 2.5, Strong: "Equilibrio entre qualidade e velocidade.", OwnMotor: true, Home: "Open-Qwen3"},

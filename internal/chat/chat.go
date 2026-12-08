@@ -59,6 +59,15 @@ var formats = map[string]format{
 			}
 			return p
 		}},
+	// E2B/E4B: o modelo de conversa oficial nao abre um pensamento vazio
+	"gemma4e": {endTurn: "<turn|>", temp: 1, topK: 64, topP: 0.95, afterEnd: "\n",
+		user: func(msg string, first, thinking bool) string {
+			p := ""
+			if first && thinking {
+				p = "<|turn>system\n<|think|>\n<turn|>\n"
+			}
+			return p + "<|turn>user\n" + msg + "<turn|>\n<|turn>model\n"
+		}},
 	"llama": {endTurn: "<|eot_id|>", stops: []string{"<|eom_id|>", "<|end_of_text|>"}, temp: 0.6, topK: 40, topP: 0.9,
 		user: func(msg string, first, thinking bool) string {
 			return "<|start_header_id|>user<|end_header_id|>\n\n" + msg + "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n"
@@ -88,6 +97,9 @@ func Open(path string, ctx, threads int) (*Session, error) {
 		return nil, err
 	}
 	arch := g.String("general.architecture")
+	if arch == "gemma4" && g.Int("gemma4.embedding_length_per_layer_input", 0) > 0 {
+		arch = "gemma4e"
+	}
 	f, ok := formats[arch]
 	if !ok {
 		g.Close()

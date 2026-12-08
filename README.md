@@ -75,7 +75,7 @@ Roda estas IAs, só na CPU:
 
 | Família | Arquitetura | Compressões |
 | --- | --- | --- |
-| Gemma 4 12B | atenção deslizante e global | Q4_0, Q6_K |
+| Gemma 4 (12B, E4B, E2B) | atenção deslizante e global, entrada por camada, cache compartilhado | Q4_0, Q6_K, F16 |
 | Qwen3 (todas) | GQA, normalização de Q e K | Q4_K, Q6_K, Q8_0 |
 | Llama 3.1 e 3.2 (todas) | GQA, RoPE do Llama 3 | Q4_K, Q6_K |
 | Phi-4 mini (as duas) | QKV juntos, RoPE parcial e longo | Q4_K, Q5_K, Q6_K |
@@ -85,6 +85,8 @@ Velocidade de geração num i5-13420H com 16 GB:
 | IA | llama.cpp b13081 | Motor Open-LLMs |
 | --- | --- | --- |
 | Gemma 4 12B (Q4_0) | 2,11 tokens/s | 1,78 tokens/s (84%) |
+| Gemma 4 E4B (Q4_0) | 6,3 tokens/s | 5,2 tokens/s (83%) |
+| Gemma 4 E2B (Q4_0) | 12,7 tokens/s | 10,5 tokens/s (83%) |
 | Phi-4 mini (Q4_K_M) | 7,1 tokens/s | 6,6 tokens/s (93%) |
 | Llama 3.2 1B (Q4_K_M) | 23 tokens/s | 20 tokens/s (86%) |
 | Qwen3 0.6B (Q8_0) | 29 tokens/s | 26 tokens/s (89%) |
@@ -96,7 +98,7 @@ O que já está pronto:
 - leitor de GGUF;
 - tokenizadores do Gemma 4 e BPE por bytes (Llama 3, Qwen3 e Phi-4);
 - atenção deslizante e global, GQA, RoPE normal, NEOX, parcial e longo;
-- kernels AVX2 em assembly para Q4_0, Q8_0, Q4_K, Q5_K e Q6_K;
+- kernels AVX2 em assembly para Q4_0, Q8_0, Q4_K, Q5_K, Q6_K e F16;
 - divisão de trabalho entre núcleos rápidos e lentos.
 
 O que falta:
@@ -104,7 +106,7 @@ O que falta:
 - ler o prompt em lote (é por isso que a leitura ainda é lenta);
 - MTP (adivinhar vários tokens de uma vez);
 - kernels NEON para ARM;
-- Gemma 4 E2B/E4B e a compressão Q3_K.
+- a compressão Q3_K.
 
 Por que a geração não passa muito disso: na CPU, a cada token o PC lê o modelo inteiro da RAM, então a velocidade da memória é o teto. Para passar dele, é preciso ler menos bytes por token, e esse é o próximo passo.
 
