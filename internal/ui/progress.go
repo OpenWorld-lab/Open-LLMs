@@ -34,5 +34,4 @@ func ProgressBar(label string) func(done, total int64) {
 	}
 }
 
-
 func gb(x float64) string { return strings.Replace(fmt.Sprintf("%.1f", x), ".", ",", 1) }

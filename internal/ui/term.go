@@ -22,9 +22,10 @@ var (
 
 type rgb struct{ r, g, b uint8 }
 
-func (c rgb) fg(s string) string { return fmt.Sprintf("\x1b[38;2;%d;%d;%dm%s\x1b[39m", c.r, c.g, c.b, s) }
-func (c rgb) bgCode() string     { return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", c.r, c.g, c.b) }
-
+func (c rgb) fg(s string) string {
+	return fmt.Sprintf("\x1b[38;2;%d;%d;%dm%s\x1b[39m", c.r, c.g, c.b, s)
+}
+func (c rgb) bgCode() string { return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", c.r, c.g, c.b) }
 
 func lerp(a, b rgb, t float64) rgb {
 	f := func(x, y uint8) uint8 { return uint8(float64(x) + (float64(y)-float64(x))*t) }
@@ -47,4 +48,3 @@ func gradient(s string) string {
 
 func Accent(s string) string { return cPrimary.fg(s) }
 func Dim(s string) string    { return cText3.fg(s) }
-

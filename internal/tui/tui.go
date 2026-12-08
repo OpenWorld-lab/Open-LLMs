@@ -550,31 +550,33 @@ func (m *Model) load() {
 	m.ph, m.pLabel, m.pDone, m.pTotal = loading, "", 0, 0
 	m.loadStart = time.Now()
 	m.layout()
-	r, ram, motor := m.r, m.info.RAMGB, m.motor
-	go func() {
-		send := func(label string) func(int64, int64) {
-			return func(d, t int64) { prog.Send(progressMsg{label, d, t}) }
-		}
-		var err error
-		if !motor && !r.HasEngine() {
-			err = r.InstallEngine(send("Instalando o llama.cpp (só CPU)"))
-		}
-		if err == nil && !r.HasModel(mo) {
-			err = r.InstallModel(mo, send("Baixando "+mo.Label))
-		}
-		if err != nil {
-			prog.Send(loadedMsg{err: err})
-			return
-		}
-		prog.Send(progressMsg{})
-		var be backend.Backend
-		if motor {
-			be, err = backend.OpenMotor(r.ModelPath(mo))
-		} else {
-			be, err = backend.StartLlama(r, mo, ram)
-		}
-		prog.Send(loadedMsg{be: be, err: err})
-	}()
+	go loadFn(m.r, mo, m.info.RAMGB, m.motor)
+}
+
+// loadFn baixa e carrega em segundo plano; os testes trocam por uma versao vazia.
+var loadFn = func(r runner.Runner, mo catalog.Model, ram float64, motor bool) {
+	send := func(label string) func(int64, int64) {
+		return func(d, t int64) { prog.Send(progressMsg{label, d, t}) }
+	}
+	var err error
+	if !motor && !r.HasEngine() {
+		err = r.InstallEngine(send("Instalando o llama.cpp (só CPU)"))
+	}
+	if err == nil && !r.HasModel(mo) {
+		err = r.InstallModel(mo, send("Baixando "+mo.Label))
+	}
+	if err != nil {
+		prog.Send(loadedMsg{err: err})
+		return
+	}
+	prog.Send(progressMsg{})
+	var be backend.Backend
+	if motor {
+		be, err = backend.OpenMotor(r.ModelPath(mo))
+	} else {
+		be, err = backend.StartLlama(r, mo, ram)
+	}
+	prog.Send(loadedMsg{be: be, err: err})
 }
 
 func (m *Model) send(text string) {

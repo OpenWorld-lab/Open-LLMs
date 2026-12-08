@@ -95,6 +95,9 @@ func TestViewFits(t *testing.T) {
 
 // Enter sem IA carregada guarda a mensagem e comeca a carregar.
 func TestSubmitLoadsFirst(t *testing.T) {
+	old := loadFn
+	loadFn = func(runner.Runner, catalog.Model, float64, bool) {}
+	defer func() { loadFn = old }()
 	m := newTest(t.TempDir())
 	prog = tea.NewProgram(m, tea.WithInput(nil), tea.WithoutRenderer())
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
