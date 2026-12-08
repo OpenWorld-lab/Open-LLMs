@@ -229,7 +229,11 @@ func (m *Model) homeView() string {
 	}
 	tip := lipgloss.NewStyle().Foreground(cWarning).Render("●") + " " + sText.Bold(true).Render("Dica") + "  " + sText2.Render(m.tip)
 	badge := lipgloss.NewStyle().Background(cBrand).Foreground(lipgloss.Color("#ffffff")).Bold(true).Padding(0, 1).Render("open-llms " + m.version)
-	foot := paint(spread(badge+" "+sDim.Render(shortHome(m.r.Home)), sText2.Render(fmt.Sprintf("%s · %s de RAM · %d threads ", shortCPU(m.info.CPU), gb(m.info.RAMGB), m.info.Threads)), w), w, bgPanel)
+	shown := shortHome(m.r.Home)
+	if m.homeShown != "" {
+		shown = m.homeShown
+	}
+	foot := paint(spread(badge+" "+sDim.Render(shown), sText2.Render(fmt.Sprintf("%s · %s de RAM · %d threads ", shortCPU(m.info.CPU), gb(m.info.RAMGB), m.info.Threads)), w), w, bgPanel)
 
 	lines := make([]string, h)
 	top := max(0, (h-len(mid)-3)/2-1)
@@ -451,10 +455,17 @@ func (m *Model) modelsModal() string {
 	if len(idx) == 0 {
 		rows = append(rows, sDim.Render("Nenhuma IA com esse nome."))
 	}
-	avail := max(4, m.h-16)
+	avail := max(4, m.h-14)
 	if len(rows) > avail {
 		start := min(max(0, sel-avail/2), len(rows)-avail)
 		rows = rows[start : start+avail]
+		// nao deixa titulo de familia sozinho no fim nem linha vazia no topo
+		for len(rows) > 0 && (strings.TrimSpace(ansi.Strip(rows[len(rows)-1])) == "" || isHeader(rows[len(rows)-1])) {
+			rows = rows[:len(rows)-1]
+		}
+		for len(rows) > 0 && strings.TrimSpace(ansi.Strip(rows[0])) == "" {
+			rows = rows[1:]
+		}
 	}
 	body := append(rows, "")
 	if len(idx) > 0 {
@@ -515,4 +526,10 @@ func place(bg, fg string, w, h int) string {
 		bl[r] = left + "\x1b[0m" + l + "\x1b[0m" + right
 	}
 	return strings.Join(bl[:h], "\n")
+}
+
+// isHeader diz se a linha e um titulo de familia (texto todo em maiusculas, sem bolinha).
+func isHeader(l string) bool {
+	t := strings.TrimSpace(ansi.Strip(l))
+	return t != "" && !strings.Contains(t, "●") && t == strings.ToUpper(t)
 }

@@ -5,6 +5,8 @@
 
 ---
 
+<p align="center"><img src="docs/img/1-inicio.png" width="820" alt="Tela inicial do Open-LLMs"></p>
+
 O Open-LLMs baixa modelos de IA e roda no seu computador. Dois pontos fazem a diferença:
 
 - **Feito para CPU.** Ele vê quanta RAM o seu PC tem e mostra, para cada IA, se ela cabe ou não.
@@ -14,42 +16,17 @@ O Open-LLMs baixa modelos de IA e roda no seu computador. Dois pontos fazem a di
 
 Rode `open-llms` sem nada e abre a interface no terminal. Na tela inicial, é só escrever: a IA escolhida é baixada (na primeira vez), carregada e já responde.
 
-```
- ██████╗ ██████╗ ███████╗███╗   ██╗      ██╗     ██╗     ███╗   ███╗███████╗
-██╔═══██╗██╔══██╗██╔════╝████╗  ██║      ██║     ██║     ████╗ ████║██╔════╝
-██║   ██║██████╔╝█████╗  ██╔██╗ ██║█████╗██║     ██║     ██╔████╔██║███████╗
-██║   ██║██╔═══╝ ██╔══╝  ██║╚██╗██║╚════╝██║     ██║     ██║╚██╔╝██║╚════██║
-╚██████╔╝██║     ███████╗██║ ╚████║      ███████╗███████╗██║ ╚═╝ ██║███████║
- ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝      ╚══════╝╚══════╝╚═╝     ╚═╝╚══════╝
-                IA no seu PC, só com o processador e a RAM
-
-     ▌  Pergunte qualquer coisa…
-     ▌
-     ▌  Gemma 4 12B · baixa 7 GB na primeira mensagem
-     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                      enter enviar  ctrl+p trocar IA  ctrl+k comandos
-
-                       ● Dica  Esc para a resposta no meio.
-```
-
 Na conversa, as mensagens ficam à esquerda e um painel à direita mostra a IA em uso, quanto da memória da conversa já foi usada, a velocidade e a máquina:
 
-```
-  ┃  Explica o que é RAM em uma frase.                │  ◯ Open-LLMs
-                                                      │
-    A RAM é a memória de curto prazo do computador.   │  IA
-                                                      │  Gemma 4 12B
-    ▣ Gemma 4 12B · 2,1 tok/s · 14 tokens · 7,2 s     │  llama.cpp b13081
-                                                      │
-                                                      │  Contexto
-                                                      │  1.234 de 8.192 tokens
-                                                      │  ████░░░░░░░░░░░░░░░ 15%
-  ┃ Pergunte qualquer coisa…                          │
-  ┃ Gemma 4 12B · llama.cpp b13081                    │  API
-            ctrl+p trocar IA  ctrl+n nova  ctrl+k ... │  http://127.0.0.1:8080
-```
+<p align="center"><img src="docs/img/2-conversa.png" width="820" alt="Conversa no Open-LLMs"></p>
 
 O **Ctrl+P** abre o seletor de IA por cima da tela, com busca. Cada IA tem uma bolinha: verde se cabe na sua RAM, amarela se fica apertado, vermelha se não cabe. ✓ = já baixada.
+
+<p align="center"><img src="docs/img/3-seletor.png" width="820" alt="Seletor de IA (Ctrl+P)"></p>
+
+O **Ctrl+K** abre a lista de comandos:
+
+<p align="center"><img src="docs/img/4-comandos.png" width="820" alt="Lista de comandos (Ctrl+K)"></p>
 
 | Tecla | O que faz |
 | --- | --- |
@@ -144,7 +121,7 @@ cd Open-LLMs
 go build ./cmd/open-llms
 ```
 
-Testes: `go test ./...`
+Testes: `go test ./...`. Os prints do README são gerados a partir da própria interface com `scripts/prints/gerar.sh`.
 
 ## Licença
 

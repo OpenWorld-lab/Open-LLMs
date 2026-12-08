@@ -105,6 +105,7 @@ type Model struct {
 	lastTokS  float64
 	ctxUsed   int
 	tip       string
+	homeShown string // pasta mostrada no rodape (so para os prints)
 
 	ov    overlay
 	q     string

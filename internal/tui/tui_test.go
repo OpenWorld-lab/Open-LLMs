@@ -168,19 +168,35 @@ func TestDump(t *testing.T) {
 		t.Skip("defina OL_DUMP")
 	}
 	lipgloss.SetColorProfile(termenv.TrueColor)
-	w, h := 130, 38
-	m := newTest(t.TempDir())
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, "models"), 0o755)
+	for _, id := range []string{"gemma4-12b", "qwen3-4b", "llama3.2-3b"} {
+		mo, _ := catalog.ByID(id)
+		os.WriteFile(filepath.Join(home, "models", mo.File), []byte("x"), 0o644)
+	}
+	os.WriteFile(filepath.Join(home, "ultima-ia.txt"), []byte("gemma4-12b"), 0o644)
+	w, h := 120, 34
+	save := func(name string, m *Model) { os.WriteFile(filepath.Join(dir, name+".ans"), []byte(m.View()), 0o644) }
+
+	m := newTest(home)
+	m.version = "v0.4.1"
+	m.homeShown = "~/.open-llms"
+	m.tip = tips[0]
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
-	os.WriteFile(filepath.Join(dir, "1-inicio.ans"), []byte(m.View()), 0o644)
-	m.open(ovModels)
-	os.WriteFile(filepath.Join(dir, "3-seletor.ans"), []byte(m.View()), 0o644)
-	m.closeOverlay()
-	m.active, m.cur, m.be, m.ph, m.ctxUsed, m.lastTokS = 0, 0, fake{}, ready, 1234, 2.1
+	save("1-inicio", m)
+
+	m.active, m.be, m.ph, m.ctxUsed, m.lastTokS = m.cur, fake{}, ready, 1234, 2.1
 	m.msgs = []message{
 		{user: true, text: "Me explica o que é RAM e por que ela importa pra rodar IA no PC."},
-		{model: "Gemma 4 12B", text: "A **RAM** é a memória de curto prazo do computador: guarda o que está em uso agora.\n\nPara rodar IA no PC ela importa porque:\n\n- o modelo inteiro precisa caber nela;\n- a cada palavra gerada, o processador lê o modelo todo da RAM;\n- RAM mais rápida = mais **tokens por segundo**.\n\n```bash\nopen-llms list\n```", stats: "2,1 tok/s · 92 tokens · 44 s"},
+		{model: "Gemma 4 12B", text: `A **RAM** é a memória de curto prazo do computador: guarda o que está em uso agora.
+
+Para rodar IA no PC ela importa porque:
+
+- o modelo inteiro precisa caber nela;
+- a cada palavra gerada, o processador lê o modelo todo da RAM;
+- RAM mais rápida = mais **tokens por segundo**.`, stats: "2,1 tok/s · 92 tokens · 44 s"},
 		{user: true, text: "E quanto de RAM eu preciso pro Gemma 4 12B?"},
-		{model: "Gemma 4 12B", text: "Uns **14 GB** para rodar com folga."},
+		{model: "Gemma 4 12B", text: "Uns **14 GB** para rodar com folga. Com 8 GB, use o **Gemma 4 E2B**.", stats: "2,0 tok/s · 24 tokens · 12 s"},
 	}
 	m.layout()
 	for i := range m.msgs {
@@ -189,5 +205,11 @@ func TestDump(t *testing.T) {
 		}
 	}
 	m.refresh()
-	os.WriteFile(filepath.Join(dir, "2-conversa.ans"), []byte(m.View()), 0o644)
+	save("2-conversa", m)
+	m.open(ovModels)
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	save("3-seletor", m)
+	m.closeOverlay()
+	m.open(ovCommands)
+	save("4-comandos", m)
 }
