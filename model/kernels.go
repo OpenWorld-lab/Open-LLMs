@@ -5,6 +5,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/OpenWorld-lab/Open-LLMs/gguf"
@@ -82,7 +83,10 @@ func quantizeQ8(x []float32, out []q8) {
 
 // ---------- produtos escalares por tipo ----------
 
-func dotQ4_0(row []byte, xq []q8) float32 {
+// dotQ4_0 pode ser trocado por uma versao SIMD no init().
+var dotQ4_0 = dotQ4_0Go
+
+func dotQ4_0Go(row []byte, xq []q8) float32 {
 	var sum float32
 	for b := range xq {
 		blk := row[b*18 : b*18+18]
@@ -111,6 +115,35 @@ func dotQ8_0(row []byte, xq []q8) float32 {
 			s += int32(int8(blk[2+j])) * int32(y[j])
 		}
 		sum += d * xq[b].d * float32(s)
+	}
+	return sum
+}
+
+func dotQ6K(row []byte, xq []q8) float32 {
+	var sum float32
+	for b := 0; b < len(row)/210; b++ {
+		blk := row[b*210 : b*210+210]
+		ql := blk[0:128]
+		qh := blk[128:192]
+		sc := blk[192:208]
+		d := f16(blk[208:])
+		var isum [16]int32
+		for n := 0; n < 2; n++ {
+			l0, h0 := ql[n*64:n*64+64], qh[n*32:n*32+32]
+			xb := xq[b*8+n*4 : b*8+n*4+4]
+			y0, y1, y2, y3 := &xb[0].qs, &xb[1].qs, &xb[2].qs, &xb[3].qs
+			for l := 0; l < 32; l++ {
+				is := n*8 + l/16
+				a, c, h := l0[l], l0[l+32], h0[l]
+				isum[is+0] += (int32(a&0xF|(h&3)<<4) - 32) * int32(y0[l])
+				isum[is+2] += (int32(c&0xF|((h>>2)&3)<<4) - 32) * int32(y1[l])
+				isum[is+4] += (int32(a>>4|((h>>4)&3)<<4) - 32) * int32(y2[l])
+				isum[is+6] += (int32(c>>4|((h>>6)&3)<<4) - 32) * int32(y3[l])
+			}
+		}
+		for s := 0; s < 16; s++ {
+			sum += d * xq[b*8+s/2].d * float32(int8(sc[s])) * float32(isum[s])
+		}
 	}
 	return sum
 }
@@ -176,33 +209,61 @@ func dequantRow(t gguf.GGMLType, row []byte, out []float32) {
 
 // ---------- pool de threads ----------
 
-type Pool struct{ n int }
+// Pool mantem goroutines fixas e divide o trabalho em pedacos pequenos
+// pegos por contador atomico: nucleos rapidos (P) pegam mais pedacos que
+// os lentos (E), em vez de todo mundo esperar o mais lento.
+type Pool struct {
+	n    int
+	jobs chan *job
+}
+
+type job struct {
+	n, chunk int
+	next     atomic.Int64
+	fn       func(lo, hi int)
+	wg       sync.WaitGroup
+}
+
+func (j *job) run() {
+	for {
+		lo := int(j.next.Add(int64(j.chunk))) - j.chunk
+		if lo >= j.n {
+			return
+		}
+		j.fn(lo, min(lo+j.chunk, j.n))
+	}
+}
 
 func NewPool(n int) *Pool {
 	if n <= 0 {
 		n = runtime.NumCPU()
 	}
-	return &Pool{n: n}
+	p := &Pool{n: n, jobs: make(chan *job, n)}
+	for i := 0; i < n-1; i++ {
+		go func() {
+			for j := range p.jobs {
+				j.run()
+				j.wg.Done()
+			}
+		}()
+	}
+	return p
 }
 
 // For divide [0,n) em pedacos e roda fn em paralelo.
 func (p *Pool) For(n int, fn func(lo, hi int)) {
-	w := p.n
-	if n < w*4 {
+	if p.n == 1 || n < 8 {
 		fn(0, n)
 		return
 	}
-	chunk := (n + w - 1) / w
-	var wg sync.WaitGroup
-	for lo := 0; lo < n; lo += chunk {
-		hi := min(lo+chunk, n)
-		wg.Add(1)
-		go func(lo, hi int) {
-			fn(lo, hi)
-			wg.Done()
-		}(lo, hi)
+	chunk := max(1, n/(p.n*16))
+	j := &job{n: n, chunk: chunk, fn: fn}
+	j.wg.Add(p.n - 1)
+	for i := 0; i < p.n-1; i++ {
+		p.jobs <- j
 	}
-	wg.Wait()
+	j.run()
+	j.wg.Wait()
 }
 
 // Matvec: out[r] = linha_r(W) . x, para todas as linhas de W.
@@ -211,12 +272,15 @@ func (p *Pool) Matvec(w *gguf.Tensor, x []float32, xq []q8, out []float32) {
 	cols := w.Cols()
 	rows := w.Rows()
 	switch w.Type {
-	case gguf.TypeQ4_0, gguf.TypeQ8_0:
+	case gguf.TypeQ4_0, gguf.TypeQ8_0, gguf.TypeQ6_K:
 		xq = xq[:cols/32]
 		quantizeQ8(x, xq)
 		dot := dotQ4_0
-		if w.Type == gguf.TypeQ8_0 {
+		switch w.Type {
+		case gguf.TypeQ8_0:
 			dot = dotQ8_0
+		case gguf.TypeQ6_K:
+			dot = dotQ6K
 		}
 		p.For(rows, func(lo, hi int) {
 			for r := lo; r < hi; r++ {

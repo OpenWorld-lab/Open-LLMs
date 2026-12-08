@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/pprof"
 	"time"
 
 	"github.com/OpenWorld-lab/Open-LLMs/gguf"
@@ -15,7 +16,13 @@ import (
 func main() {
 	n := flag.Int("n", 16, "tokens a gerar")
 	threads := flag.Int("t", 0, "threads")
+	prof := flag.String("cpuprofile", "", "arquivo de perfil")
 	flag.Parse()
+	if *prof != "" {
+		f, _ := os.Create(*prof)
+		pprof.StartCPUProfile(f)
+		defer pprof.StopCPUProfile()
+	}
 	g, err := gguf.Open(flag.Arg(0))
 	if err != nil {
 		panic(err)
