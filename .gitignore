@@ -1,0 +1,4 @@
+*.gguf
+models/
+dist/
+*.exe
