@@ -10,30 +10,52 @@ O Open-LLMs faz o mesmo que o Ollama: baixa modelos de IA e roda no seu computad
 - **Feito para CPU.** Ele vê quanta RAM o seu PC tem e mostra, para cada IA, se ela cabe ou não.
 - **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Por enquanto roda o Gemma 4 12B. As outras IAs usam o [llama.cpp](https://github.com/ggml-org/llama.cpp) até o nosso motor chegar nelas.
 
-## O menu
+## A interface
 
-Rode `open-llms` sem nada e aparece a lista:
+Rode `open-llms` sem nada e abre a interface no terminal, no estilo do OpenCode:
 
 ```
-  ◯ Open-LLMs  IAs no seu PC, so com o processador e a RAM
-  13th Gen Intel(R) Core(TM) i5-13420H · 12 threads · 15,7 GB de RAM · 64,7 GB livres no disco
-
-  MODELO                        TAMANHO   NESTE PC    PONTO FORTE
-
-  GEMMA 4
-▌ Gemma 4 12B                   7,0 GB    ● cabe      A mais esperta da lista: escreve, explica e raciocina muito bem.
-    Gemma 4 E4B                 5,2 GB    ● cabe      Versao media do Gemma 4; segue instrucoes muito bem.
-  ...
-  ↑↓ escolher · Enter abrir · Q sair · ✓ ja baixado
+╭──────────────────────────────────╮╭──────────────────────────────────────────────────────╮
+│ ◯ Open-LLMs                      ││ ┃ Explica o que é RAM em uma frase.                  │
+│ IA no seu PC, só com CPU e RAM   ││                                                      │
+│                                  ││ ◯ Llama 3.2 3B                                       │
+│ Intel Core i5-13420H             ││   A RAM é a memória de curto prazo do computador...  │
+│ 15,7 GB de RAM · 12 threads      ││ 12,4 tok/s · 38 tokens                               │
+│ ───────────────────────────────  ││                                                      │
+│ GEMMA 4                          ││                                                      │
+│ ● Gemma 4 12B             7,0G   ││                                                      │
+│ ● Gemma 4 E2B             3,4G   │╰──────────────────────────────────────────────────────╯
+│ LLAMA                            │╭──────────────────────────────────────────────────────╮
+│▌● ▸ Llama 3.2 3B          2,0G ✓ ││ Escreva sua mensagem… (Enter envia)                  │
+╰──────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ OPEN-LLMS  Llama 3.2 3B · llama.cpp · ● pronto           tab foco  ctrl+n nova  ctrl+c sair
 ```
 
-Escolha uma IA para ver o que dá para fazer com ela: conversar no terminal, abrir no navegador (interface web e API compatível com OpenAI) ou apagar do disco. O Gemma 4 12B tem uma opção a mais: conversar no **motor Open-LLMs**.
+- **Lateral:** as IAs, com bolinha verde (cabe na sua RAM), amarela (apertado) ou vermelha (não cabe). ✓ = já baixada.
+- **Meio:** a conversa, com a resposta aparecendo enquanto é gerada e a velocidade no fim.
+- **Embaixo:** a caixa de texto e a barra de status.
+
+| Tecla | O que faz |
+| --- | --- |
+| `↑` `↓` | escolher a IA na lateral |
+| `Enter` | na lateral: baixar (se precisar) e carregar; na caixa: enviar |
+| `Tab` | alternar entre a lateral e a conversa |
+| `Ctrl+J` | pular linha na mensagem |
+| `Esc` | parar a resposta no meio |
+| `Ctrl+N` | conversa nova |
+| `Ctrl+O` | abrir a interface web do llama.cpp no navegador |
+| `Ctrl+E` | Gemma 4 12B: trocar entre o llama.cpp e o motor Open-LLMs |
+| `x` | apagar do disco a IA selecionada |
+| `PgUp` `PgDn` | rolar a conversa |
+| `Ctrl+C` | sair |
+
+Enquanto uma IA está carregada pelo llama.cpp, ela também fica disponível como API compatível com a da OpenAI em `http://127.0.0.1:8080`.
 
 ## Comandos
 
 | Comando | O que faz |
 | --- | --- |
-| `open-llms` | Abre o menu |
+| `open-llms` | Abre a interface |
 | `open-llms list` | Lista as IAs e mostra quais cabem neste PC |
 | `open-llms pull <id>` | Só baixa a IA |
 | `open-llms run <id>` | Baixa, se precisar, e abre o chat |

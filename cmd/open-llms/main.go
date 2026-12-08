@@ -10,6 +10,7 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/chat"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/tui"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/ui"
 )
 
@@ -17,7 +18,7 @@ var version = "dev"
 
 const usage = `Open-LLMs: IAs no seu PC, so com o processador e a RAM.
 
-  open-llms                 abre o menu
+  open-llms                 abre a interface (lateral com as IAs + chat)
   open-llms list            lista os modelos e mostra quais cabem neste PC
   open-llms pull <id>       so baixa o modelo (e o llama.cpp)
   open-llms run <id>        baixa (se precisar) e abre o chat
@@ -32,10 +33,13 @@ func main() {
 	ui.Prepare()
 	home := sys.Home()
 	os.MkdirAll(home, 0o755)
-	app := &ui.App{R: runner.Runner{Home: home}, Info: sys.Detect(home)}
+	app := struct {
+		R    runner.Runner
+		Info sys.Info
+	}{runner.Runner{Home: home}, sys.Detect(home)}
 	args := os.Args[1:]
 	if len(args) == 0 {
-		if err := app.Run(); err != nil {
+		if err := tui.Run(app.R, app.Info); err != nil {
 			fail(err)
 		}
 		return

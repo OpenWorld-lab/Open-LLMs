@@ -1,0 +1,99 @@
+package tui
+
+import (
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+// Cores do Open Build (brand/tokens.json, tema escuro).
+var (
+	cText    = lipgloss.Color("#f2f4f7")
+	cText2   = lipgloss.Color("#b3b8c2")
+	cText3   = lipgloss.Color("#868c98")
+	cPrimary = lipgloss.Color("#6ea2f7")
+	cBrand   = lipgloss.Color("#1d4ed8")
+	cSuccess = lipgloss.Color("#36c976")
+	cWarning = lipgloss.Color("#f2b74a")
+	cDanger  = lipgloss.Color("#f37c84")
+	cActive  = lipgloss.Color("#31363f")
+	cBorder  = lipgloss.Color("#2a2e35")
+	cFocus   = lipgloss.Color("#4287f5")
+
+	sText   = lipgloss.NewStyle().Foreground(cText)
+	sText2  = lipgloss.NewStyle().Foreground(cText2)
+	sDim    = lipgloss.NewStyle().Foreground(cText3)
+	sAccent = lipgloss.NewStyle().Foreground(cPrimary)
+	sBold   = lipgloss.NewStyle().Foreground(cText).Bold(true)
+	sErr    = lipgloss.NewStyle().Foreground(cDanger)
+	sOK     = lipgloss.NewStyle().Foreground(cSuccess)
+	sKey    = lipgloss.NewStyle().Foreground(cText2).Bold(true)
+)
+
+var fitColor = []lipgloss.Color{cSuccess, cWarning, cDanger}
+var fitLabel = []string{"cabe", "apertado", "não cabe"}
+
+// gradient pinta o texto com o degrade da logo (#38c8ff -> #1d4ed8).
+func gradient(s string, bold bool) string {
+	from := [3]float64{0x38, 0xc8, 0xff}
+	to := [3]float64{0x1d, 0x4e, 0xd8}
+	rs := []rune(s)
+	var b strings.Builder
+	for i, r := range rs {
+		t := 0.0
+		if len(rs) > 1 {
+			t = float64(i) / float64(len(rs)-1)
+		}
+		var c [3]int
+		for k := range c {
+			c[k] = int(from[k] + (to[k]-from[k])*t)
+		}
+		st := lipgloss.NewStyle().Foreground(lipgloss.Color(hex(c))).Bold(bold)
+		b.WriteString(st.Render(string(r)))
+	}
+	return b.String()
+}
+
+func hex(c [3]int) string {
+	const d = "0123456789abcdef"
+	out := []byte{'#'}
+	for _, v := range c {
+		out = append(out, d[v>>4], d[v&15])
+	}
+	return string(out)
+}
+
+func gb(x float64) string {
+	s := strings.Replace(strings.TrimRight(strings.TrimRight(fmtF(x), "0"), "."), ".", ",", 1)
+	return s + " GB"
+}
+
+func fmtF(x float64) string {
+	b := []byte{}
+	n := int(x*10 + 0.5)
+	b = append(b, []byte(itoa(n/10))...)
+	return string(b) + "." + itoa(n%10)
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
+}
+
+func cut(s string, n int) string {
+	rs := []rune(s)
+	if n <= 0 {
+		return ""
+	}
+	if len(rs) <= n {
+		return s
+	}
+	return string(rs[:n-1]) + "…"
+}

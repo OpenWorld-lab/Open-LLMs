@@ -107,6 +107,12 @@ func (r Runner) Chat(m catalog.Model, ramGB float64) error {
 	return run(filepath.Join(r.BinDir(), exe("llama-cli")), r.args(m, ramGB))
 }
 
+// ServerCommand monta o llama-server (sem iniciar), para rodar em segundo plano.
+func (r Runner) ServerCommand(m catalog.Model, ramGB float64, port int) *exec.Cmd {
+	a := append(r.args(m, ramGB), "--host", "127.0.0.1", "--port", fmt.Sprint(port))
+	return exec.Command(filepath.Join(r.BinDir(), exe("llama-server")), a...)
+}
+
 // Serve sobe a interface web + API compativel com OpenAI.
 func (r Runner) Serve(m catalog.Model, ramGB float64, port int) error {
 	a := append(r.args(m, ramGB), "--host", "127.0.0.1", "--port", fmt.Sprint(port))

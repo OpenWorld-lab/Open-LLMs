@@ -45,3 +45,15 @@ func ByID(id string) (Model, bool) {
 	}
 	return Model{}, false
 }
+
+// Fit diz se o modelo cabe numa maquina com ramGB de RAM:
+// 0 = cabe, 1 = apertado, 2 = nao cabe.
+func (m Model) Fit(ramGB float64) int {
+	switch {
+	case ramGB >= float64(m.MinRAM())-0.5:
+		return 0
+	case ramGB >= m.SizeGB+2:
+		return 1
+	}
+	return 2
+}
