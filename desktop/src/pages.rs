@@ -1789,7 +1789,7 @@ impl App {
                 ui.add(egui::Label::new(RichText::new("Esta cópia foi compilada a mão, então não se atualiza sozinha. As versões publicadas (uma a cada mudança no código) se atualizam.").color(p.muted).size(13.0)).wrap());
                 return;
             }
-            theme::switch_label(ui, p, &mut self.st.auto_update, "Atualizar sozinho (confere ao abrir e a cada 30 minutos)");
+            theme::switch_label(ui, p, &mut self.st.auto_update, "Atualizar sozinho (confere ao abrir e a cada minuto)");
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| match &self.upd {
                 UpdState::Ready(v) => {

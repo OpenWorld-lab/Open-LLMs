@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 /// De quanto em quanto tempo o app confere se saiu versao nova (cada mudanca
 /// no codigo publica uma).
-const UPDATE_EVERY: f64 = 30.0 * 60.0;
+const UPDATE_EVERY: f64 = 60.0;
 
 pub enum Bg {
     Llm {
@@ -3859,6 +3859,11 @@ impl eframe::App for App {
             && now - self.last_upd_check > UPDATE_EVERY
         {
             self.check_update(false);
+        }
+        // acorda a janela para conferir mesmo sem ninguem mexer nela
+        if self.shot.is_none() && self.st.auto_update && update::possible() {
+            let left = (UPDATE_EVERY - (now - self.last_upd_check)).max(1.0);
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
         }
         if !self.touched
             && ctx.input(|i| {
