@@ -26,6 +26,8 @@ O **Ctrl+P** abre o seletor de IA por cima da tela, com busca. Cada IA tem uma b
 
 <p align="center"><img src="docs/img/3-seletor.png" width="820" alt="Seletor de IA (Ctrl+P)"></p>
 
+O **Ctrl+R** abre o histórico: toda conversa fica salva no seu PC (em `~/.open-llms/conversas`), com busca pelo texto. Enter reabre a conversa com a mesma IA e dá para continuar de onde parou; Ctrl+D apaga.
+
 O **Ctrl+K** abre a lista de comandos:
 
 <p align="center"><img src="docs/img/4-comandos.png" width="820" alt="Lista de comandos (Ctrl+K)"></p>
@@ -38,11 +40,18 @@ O **Ctrl+K** abre a lista de comandos:
 | `Ctrl+J` | pular linha na mensagem |
 | `Esc` | parar a resposta no meio |
 | `Ctrl+N` | conversa nova |
+| `Ctrl+R` | histórico de conversas (no histórico, `Ctrl+D` apaga) |
 | `Ctrl+O` | abrir a interface web no navegador |
 | `Ctrl+E` | IAs com "motor próprio": trocar entre o llama.cpp e o motor Open-LLMs |
 | `Ctrl+D` | no seletor: apagar a IA do disco |
 | `PgUp` `PgDn` | rolar a conversa |
 | `Ctrl+C` | sair |
+
+### Conversas longas
+
+O tamanho da memória da conversa (o contexto) é calculado para cada IA e para a RAM do seu PC: quanto mais RAM sobra depois de carregar a IA, maior o contexto, até 32 mil tokens. Num PC de 16 GB, o Qwen3 4B conversa com 32 mil tokens no llama.cpp e 16 mil no motor próprio; com pouca RAM, fica em 4 mil. O painel da direita mostra quanto já foi usado.
+
+Quando a conversa enche, as mensagens mais antigas saem da memória da IA e as mais recentes continuam; o histórico salvo continua com tudo.
 
 O Open-LLMs lembra a última IA usada. Enquanto uma IA está carregada pelo llama.cpp, ela também fica disponível como API compatível com a da OpenAI em `http://127.0.0.1:8080`.
 

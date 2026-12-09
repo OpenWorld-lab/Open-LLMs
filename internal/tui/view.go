@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/history"
 )
 
 // Logo grande: blocos no degrade da marca e sombra azul escura.
@@ -119,6 +120,8 @@ func (m *Model) View() string {
 		base = place(base, m.modelsModal(), m.w, m.h)
 	case ovCommands:
 		base = place(base, m.commandsModal(), m.w, m.h)
+	case ovHistory:
+		base = place(base, m.historyModal(), m.w, m.h)
 	}
 	return paint(base, m.w, bgApp)
 }
@@ -290,7 +293,7 @@ func (m *Model) sessionKeys() string {
 	if m.ph == generating {
 		return keys("esc", "parar", "ctrl+k", "comandos")
 	}
-	return keys("ctrl+p", "trocar IA", "ctrl+n", "nova", "ctrl+k", "comandos")
+	return keys("ctrl+p", "trocar IA", "ctrl+n", "nova", "ctrl+r", "histórico", "ctrl+k", "comandos")
 }
 
 // panel e a coluna da direita: conversa, IA, contexto, velocidade e maquina.
@@ -560,4 +563,53 @@ func detailLine(mo catalog.Model) string {
 		return fmt.Sprintf("Ocupa %s · pede %d GB de RAM · arquivo em models/%s", gb(mo.SizeGB), mo.MinRAM(), mo.File)
 	}
 	return fmt.Sprintf("Baixa %s · pede %d GB de RAM · huggingface.co/%s", gb(mo.SizeGB), mo.MinRAM(), mo.Repo)
+}
+
+// historyModal e a lista de conversas salvas (Ctrl+R).
+func (m *Model) historyModal() string {
+	w := min(84, m.w-4)
+	iw := w - 4
+	convs := m.filteredConvs()
+	maxRows := max(3, m.h-14)
+	first := 0
+	if m.ovCur >= maxRows {
+		first = m.ovCur - maxRows + 1
+	}
+	var rows []string
+	for k := first; k < len(convs) && k < first+maxRows; k++ {
+		c := convs[k]
+		right := fmt.Sprintf("%s · %s", cut(modelLabel(c.ModelID), 22), when(c.Updated))
+		title := cut(c.Title, iw-1-lipgloss.Width(right)-3)
+		line := spread(sText.Render(title), sDim.Render(right), iw-1)
+		if k == m.ovCur {
+			line = gradient("▌", false) + paint(line, iw-1, bgSel)
+		} else {
+			line = " " + line
+		}
+		rows = append(rows, line)
+	}
+	switch {
+	case len(m.convs) == 0:
+		rows = append(rows, sDim.Render("Nenhuma conversa salva ainda. Elas aparecem aqui sozinhas."))
+	case len(convs) == 0:
+		rows = append(rows, sDim.Render("Nenhuma conversa com esse texto."))
+	}
+	foot := sDim.Render(cut(fmt.Sprintf("%d conversas · salvas em %s", len(m.convs), shortHome(history.Dir(m.r.Home))), iw))
+	return m.modal("Histórico", append(rows, "", foot, keys("↑↓", "escolher", "enter", "abrir", "ctrl+d", "apagar")), w)
+}
+
+// when mostra a data de um jeito curto: "hoje 14:32", "ontem 09:10", "02/12".
+func when(t time.Time) string {
+	now := time.Now()
+	y1, m1, d1 := t.Date()
+	y2, m2, d2 := now.Date()
+	switch {
+	case y1 == y2 && m1 == m2 && d1 == d2:
+		return "hoje " + t.Format("15:04")
+	case y1 == y2 && m1 == m2 && d1 == d2-1:
+		return "ontem " + t.Format("15:04")
+	case y1 == y2:
+		return t.Format("02/01")
+	}
+	return t.Format("02/01/2006")
 }

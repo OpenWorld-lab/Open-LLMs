@@ -4,6 +4,7 @@ package chat
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -152,6 +153,40 @@ func (s *Session) Ctx() int { return s.m.Ctx() }
 
 // Reset apaga a conversa.
 func (s *Session) Reset() { s.m.Reset(); s.first = true }
+
+// Count diz quantos tokens um texto ocupa (aproximado: sem as marcas do turno).
+func (s *Session) Count(text string) int { return len(s.tk.Encode(text, false, false)) + 8 }
+
+// ErrFull indica que a troca nao cabe mais no contexto.
+var ErrFull = errors.New("a conversa nao cabe no contexto")
+
+// Prefill poe no cache uma troca antiga (pergunta e resposta) sem gerar nada.
+// Serve para continuar uma conversa salva no motor proprio.
+func (s *Session) Prefill(ctx context.Context, user, assistant string) error {
+	f := formats[s.arch]
+	prompt := ""
+	if !s.first {
+		prompt = f.afterEnd
+	}
+	prompt += f.user(user, s.first, false)
+	ids := s.tk.Encode(prompt, s.first, true)
+	ids = append(ids, s.tk.Encode(assistant, false, false)...)
+	ids = append(ids, s.endTurn)
+	if s.m.Pos()+len(ids)+64 >= s.m.Ctx() {
+		return ErrFull
+	}
+	s.first = false
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			s.Reset()
+			return ctx.Err()
+		}
+		if _, err := s.m.Forward(id, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Send manda uma mensagem e chama out com cada pedaco da resposta.
 // Se ctx for cancelado, para no meio e guarda o que ja saiu.

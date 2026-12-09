@@ -25,6 +25,7 @@ import (
 
 	"github.com/OpenWorld-lab/Open-LLMs/internal/backend"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/history"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/update"
@@ -46,6 +47,7 @@ const (
 	ovNone overlay = iota
 	ovModels
 	ovCommands
+	ovHistory
 )
 
 type message struct {
@@ -113,6 +115,10 @@ type Model struct {
 	q     string
 	ovCur int
 
+	conv     *history.Conv  // conversa atual no disco (nil = ainda nao salva)
+	convs    []history.Conv // lista do historico aberta no Ctrl+R
+	keepMsgs bool           // ao carregar a IA, manter a conversa (veio do historico)
+
 	vp  viewport.Model
 	ta  textarea.Model
 	sp  spinner.Model
@@ -129,6 +135,7 @@ var tips = []string{
 	"Com a IA carregada, a API compatível com OpenAI fica em http://127.0.0.1:8080.",
 	"Nas IAs marcadas com motor próprio, Ctrl+E troca para o motor do Open-LLMs.",
 	"Ctrl+N começa uma conversa nova e libera a memória da conversa.",
+	"Ctrl+R abre o histórico: suas conversas ficam salvas no PC.",
 	"Na primeira vez a IA é baixada; depois abre na hora, mesmo sem internet.",
 }
 
@@ -325,6 +332,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		last.rendered = m.markdown(last.text)
 		m.ph, m.cancel = ready, nil
+		m.saveConv()
 		m.refresh()
 	case tea.KeyMsg:
 		c, swallow := m.key(msg)
@@ -376,6 +384,8 @@ func (m *Model) key(k tea.KeyMsg) (tea.Cmd, bool) {
 		m.vp.HalfViewDown()
 	case "ctrl+n":
 		m.newChat()
+	case "ctrl+r":
+		m.openHistory()
 	case "ctrl+o":
 		m.openWeb()
 	case "ctrl+e":
@@ -409,13 +419,16 @@ func (m *Model) closeOverlay() {
 
 func (m *Model) overlayKey(k tea.KeyMsg) tea.Cmd {
 	n := 0
-	if m.ov == ovModels {
+	switch m.ov {
+	case ovModels:
 		n = len(m.filtered())
-	} else {
+	case ovHistory:
+		n = len(m.filteredConvs())
+	default:
 		n = len(m.commands())
 	}
 	switch k.String() {
-	case "esc", "ctrl+p", "ctrl+k":
+	case "esc", "ctrl+p", "ctrl+k", "ctrl+r":
 		m.closeOverlay()
 	case "up", "ctrl+up":
 		if n > 0 {
@@ -430,6 +443,21 @@ func (m *Model) overlayKey(k tea.KeyMsg) tea.Cmd {
 			m.q, m.ovCur = string(r[:len(r)-1]), 0
 		}
 	case "ctrl+d":
+		if m.ov == ovHistory && n > 0 {
+			c := m.filteredConvs()[m.ovCur]
+			if err := history.Delete(m.r.Home, c.ID); err != nil {
+				m.notice = sErr.Render("Não consegui apagar: " + err.Error())
+			} else {
+				if m.conv != nil && m.conv.ID == c.ID {
+					m.conv = nil // a conversa aberta continua na tela, mas vira nova
+				}
+				m.notice = sDim.Render("Conversa apagada: " + c.Title)
+				m.convs = history.List(m.r.Home)
+				if m.ovCur > 0 && m.ovCur >= len(m.filteredConvs()) {
+					m.ovCur--
+				}
+			}
+		}
 		if m.ov == ovModels && n > 0 {
 			i := m.filtered()[m.ovCur]
 			if m.r.HasModel(catalog.Models[i]) && i != m.active {
@@ -445,6 +473,10 @@ func (m *Model) overlayKey(k tea.KeyMsg) tea.Cmd {
 			i := m.filtered()[m.ovCur]
 			m.closeOverlay()
 			m.choose(i)
+		} else if m.ov == ovHistory {
+			c := m.filteredConvs()[m.ovCur]
+			m.closeOverlay()
+			m.openConv(c.ID)
 		} else {
 			c := m.commands()[m.ovCur]
 			m.closeOverlay()
@@ -483,6 +515,7 @@ func (m *Model) commands() []command {
 	cs := []command{
 		{"Trocar de IA", "ctrl+p", func() { m.open(ovModels) }},
 		{"Nova conversa", "ctrl+n", m.newChat},
+		{"Histórico de conversas", "ctrl+r", m.openHistory},
 	}
 	if m.ph == generating {
 		cs = append(cs, command{"Parar a resposta", "esc", func() {
@@ -539,7 +572,7 @@ func (m *Model) newChat() {
 	if m.be != nil {
 		m.be.Reset()
 	}
-	m.msgs, m.ctxUsed, m.notice = nil, 0, ""
+	m.msgs, m.ctxUsed, m.notice, m.conv = nil, 0, "", nil
 	m.layout()
 }
 
@@ -596,9 +629,10 @@ func (m *Model) load() {
 		m.be = nil
 	}
 	mo := catalog.Models[m.cur]
-	if m.active != m.cur {
-		m.msgs, m.ctxUsed = nil, 0
+	if m.active != m.cur && !m.keepMsgs {
+		m.msgs, m.ctxUsed, m.conv = nil, 0, nil
 	}
+	m.keepMsgs = false
 	m.active, m.notice = m.cur, ""
 	m.ph, m.pLabel, m.pDone, m.pTotal = loading, "", 0, 0
 	m.loadStart = time.Now()
@@ -625,7 +659,7 @@ var loadFn = func(r runner.Runner, mo catalog.Model, ram float64, motor bool) {
 	prog.Send(progressMsg{})
 	var be backend.Backend
 	if motor {
-		be, err = backend.OpenMotor(r.ModelPath(mo))
+		be, err = backend.OpenMotor(r.ModelPath(mo), ram)
 	} else {
 		be, err = backend.StartLlama(r, mo, ram)
 	}
@@ -654,4 +688,91 @@ func (m *Model) send(text string) {
 		st, err := be.Send(ctx, hist, func(t string, think bool) { prog.Send(deltaMsg{t, think}) })
 		prog.Send(doneMsg{st, time.Since(t0), err})
 	}()
+}
+
+// ---------- historico ----------
+
+// saveConv grava a conversa atual em disco.
+func (m *Model) saveConv() {
+	if len(m.msgs) == 0 || m.active < 0 {
+		return
+	}
+	if m.conv == nil {
+		m.conv = &history.Conv{ID: history.NewID()}
+	}
+	m.conv.ModelID = catalog.Models[m.active].ID
+	m.conv.Msgs = m.conv.Msgs[:0]
+	for _, mm := range m.msgs {
+		m.conv.Msgs = append(m.conv.Msgs, history.Msg{User: mm.user, Model: mm.model,
+			Text: mm.text, Think: mm.think, Stats: mm.stats, Err: mm.err})
+	}
+	if err := history.Save(m.r.Home, m.conv); err != nil {
+		m.notice = sErr.Render("Não consegui salvar a conversa: " + err.Error())
+	}
+}
+
+func (m *Model) openHistory() {
+	m.convs = history.List(m.r.Home)
+	m.open(ovHistory)
+}
+
+// filteredConvs devolve as conversas que batem com a busca.
+func (m *Model) filteredConvs() []history.Conv {
+	q := strings.ToLower(strings.TrimSpace(m.q))
+	if q == "" {
+		return m.convs
+	}
+	var out []history.Conv
+	for _, c := range m.convs {
+		if strings.Contains(strings.ToLower(c.Title+" "+modelLabel(c.ModelID)), q) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func modelLabel(id string) string {
+	if mo, ok := catalog.ByID(id); ok {
+		return mo.Label
+	}
+	return id
+}
+
+// openConv reabre uma conversa salva e carrega a IA dela, se precisar.
+func (m *Model) openConv(id string) {
+	if m.busy() {
+		m.notice = sDim.Render("Espere terminar antes de abrir outra conversa.")
+		return
+	}
+	c, err := history.Load(m.r.Home, id)
+	if err != nil {
+		m.notice = sErr.Render("Não consegui abrir: " + err.Error())
+		return
+	}
+	m.msgs = nil
+	for _, h := range c.Msgs {
+		mm := message{user: h.User, model: h.Model, text: h.Text, think: h.Think, stats: h.Stats, err: h.Err}
+		if !h.User {
+			mm.rendered = m.markdown(h.Text)
+		}
+		m.msgs = append(m.msgs, mm)
+	}
+	m.conv, m.ctxUsed, m.notice = c, 0, ""
+	i := -1
+	for k, mo := range catalog.Models {
+		if mo.ID == c.ModelID {
+			i = k
+		}
+	}
+	switch {
+	case i < 0:
+		m.notice = sDim.Render("A IA desta conversa não está mais na lista; continue com outra pelo Ctrl+P.")
+	case i == m.active && m.be != nil:
+		m.be.Reset() // o motor proprio rele a conversa na proxima mensagem
+	default:
+		m.cur, m.motor, m.keepMsgs = i, false, true
+		m.load()
+	}
+	m.layout()
+	m.refresh()
 }

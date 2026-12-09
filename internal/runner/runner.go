@@ -88,16 +88,8 @@ func (r Runner) InstallModel(m catalog.Model, prog fetch.Progress) error {
 	return fetch.Download(url, r.ModelPath(m), prog)
 }
 
-// CtxFor e o tamanho do contexto que usamos para essa quantidade de RAM.
-func CtxFor(ramGB float64) int {
-	if ramGB >= 16 {
-		return 8192
-	}
-	return 4096
-}
-
 func (r Runner) args(m catalog.Model, ramGB float64) []string {
-	return []string{"-m", r.ModelPath(m), "-c", fmt.Sprint(CtxFor(ramGB)), "-ngl", "0", "--jinja"}
+	return []string{"-m", r.ModelPath(m), "-c", fmt.Sprint(r.CtxFor(m, ramGB)), "-ngl", "0", "--jinja"}
 }
 
 func run(path string, args []string) error {

@@ -79,7 +79,7 @@ func StartLlama(r runner.Runner, m catalog.Model, ramGB float64) (*Llama, error)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	l := &Llama{cmd: cmd, port: port, ctxMax: runner.CtxFor(ramGB), done: make(chan struct{})}
+	l := &Llama{cmd: cmd, port: port, ctxMax: r.CtxFor(m, ramGB), done: make(chan struct{})}
 	go func() { cmd.Wait(); close(l.done) }()
 	deadline := time.Now().Add(15 * time.Minute)
 	for time.Now().Before(deadline) {
@@ -116,6 +116,7 @@ func (l *Llama) Close() {
 }
 
 func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
+	hist = Trim(hist, l.ctxMax)
 	body, _ := json.Marshal(map[string]any{"messages": hist, "stream": true})
 	req, err := http.NewRequestWithContext(ctx, "POST", l.URL()+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
@@ -190,10 +191,15 @@ func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 
 // ---------- motor proprio ----------
 
-type Motor struct{ s *chat.Session }
+type Motor struct {
+	s    *chat.Session
+	seen int // mensagens da conversa que ja estao no cache do motor
+}
 
-func OpenMotor(path string) (*Motor, error) {
-	s, err := chat.Open(path, 4096, 0)
+// OpenMotor abre o modelo no motor proprio, com o maior contexto que cabe
+// na RAM (o cache do motor e em F32: 4 bytes por valor).
+func OpenMotor(path string, ramGB float64) (*Motor, error) {
+	s, err := chat.Open(path, runner.ContextSize(path, ramGB, 4), 0)
 	if err != nil {
 		return nil, err
 	}
@@ -202,15 +208,83 @@ func OpenMotor(path string) (*Motor, error) {
 
 func (m *Motor) Engine() string { return "motor Open-LLMs" }
 func (m *Motor) URL() string    { return "" }
-func (m *Motor) Reset()         { m.s.Reset() }
+func (m *Motor) Reset()         { m.s.Reset(); m.seen = 0 }
 func (m *Motor) CtxMax() int    { return m.s.Ctx() }
 func (m *Motor) Close()         { m.s.Close() }
 
-// Send usa so a ultima mensagem: o motor guarda o resto da conversa no cache.
+// Send manda so a ultima mensagem: o motor guarda o resto da conversa no
+// cache. Se o cache nao bate com a conversa (conversa reaberta do historico)
+// ou vai lotar, ele refaz o cache com as trocas mais recentes que cabem.
 func (m *Motor) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 	if len(hist) == 0 {
 		return Stats{}, nil
 	}
-	st, err := m.s.Send(ctx, hist[len(hist)-1].Content, func(t string) { d(t, false) })
+	prev, last := hist[:len(hist)-1], hist[len(hist)-1].Content
+	need := m.seen != len(prev)
+	if !need && m.s.Pos()+m.s.Count(last)+1024 > m.s.Ctx() {
+		need = true // lotou: refaz so com o fim da conversa
+	}
+	if need {
+		if err := m.replay(ctx, prev, m.s.Ctx()*3/4-m.s.Count(last)); err != nil {
+			return Stats{}, err
+		}
+	}
+	st, err := m.s.Send(ctx, last, func(t string) { d(t, false) })
+	m.seen = len(hist) + 1
 	return Stats{TokS: st.GenTokS, Tokens: st.Tokens, Ctx: m.s.Pos()}, err
+}
+
+// replay poe no cache as trocas mais recentes de prev que cabem em budget tokens.
+func (m *Motor) replay(ctx context.Context, prev []Msg, budget int) error {
+	type pair struct{ u, a string }
+	var pairs []pair
+	for i := 0; i < len(prev); i++ {
+		if prev[i].Role != "user" {
+			continue
+		}
+		p := pair{u: prev[i].Content}
+		if i+1 < len(prev) && prev[i+1].Role == "assistant" {
+			p.a = prev[i+1].Content
+			i++
+		}
+		pairs = append(pairs, p)
+	}
+	start, used := len(pairs), 0
+	for start > 0 {
+		c := m.s.Count(pairs[start-1].u) + m.s.Count(pairs[start-1].a)
+		if used+c > budget {
+			break
+		}
+		used += c
+		start--
+	}
+	m.s.Reset()
+	for _, p := range pairs[start:] {
+		if err := m.s.Prefill(ctx, p.u, p.a); err != nil {
+			if errors.Is(err, chat.ErrFull) {
+				break
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// Trim tira as mensagens mais antigas ate a conversa caber em uns 3/4 do
+// contexto (conta uns 3 caracteres por token, por seguranca), sempre
+// mantendo a ultima mensagem.
+func Trim(hist []Msg, ctxMax int) []Msg {
+	budget := ctxMax * 3 / 4 * 3
+	total := 0
+	for _, h := range hist {
+		total += len(h.Content)
+	}
+	for len(hist) > 1 && total > budget {
+		total -= len(hist[0].Content)
+		hist = hist[1:]
+	}
+	for len(hist) > 1 && hist[0].Role == "assistant" {
+		hist = hist[1:] // comeca sempre por uma pergunta
+	}
+	return hist
 }
