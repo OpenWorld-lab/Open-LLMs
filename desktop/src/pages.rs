@@ -1066,7 +1066,11 @@ impl App {
                 let Some(pr) = self.st.provider(sv.id) else { continue };
                 let plan = pr.kind == ProviderKind::ChatGptPlan;
                 let connected = pr.enabled
-                    && if plan { self.chatgpt_email.is_some() } else { !pr.api_key.trim().is_empty() };
+                    && if plan {
+                        self.chatgpt_email.is_some()
+                    } else {
+                        !pr.api_key.trim().is_empty() || (sv.id == crate::hf::PROVIDER && self.hf_user.is_some())
+                    };
                 let models = pr.models.len();
                 let busy = self.acct_busy.as_deref() == Some(sv.id);
                 let open = !connected && self.acct_open.as_deref() == Some(sv.id);
@@ -1087,7 +1091,8 @@ impl App {
                         ui.vertical(|ui| {
                             ui.add_space(1.0);
                             ui.label(RichText::new(sv.name).font(theme::strong(15.0)).color(p.text_strong));
-                            let sub = match (&self.chatgpt_email, plan && connected) {
+                            let who = if plan { &self.chatgpt_email } else if sv.id == crate::hf::PROVIDER && pr.api_key.trim().is_empty() { &self.hf_user } else { &None };
+                            let sub = match (who, connected) {
                                 (Some(e), true) if !e.is_empty() => e.clone(),
                                 _ => sv.blurb.to_string(),
                             };
@@ -1110,7 +1115,7 @@ impl App {
                                 if theme::small_button(ui, p, "Cancelar").clicked() {
                                     act = Some((sv.id, 1));
                                 }
-                            } else if theme::ghost_button(ui, p, if plan { "Entrar" } else { "Conectar" }, true).clicked() {
+                            } else if theme::ghost_button(ui, p, if plan || (sv.login && (sv.id != crate::hf::PROVIDER || crate::hf::can_login())) { "Entrar" } else { "Conectar" }, true).clicked() {
                                 act = Some((sv.id, 0));
                             }
                         });
@@ -1134,8 +1139,9 @@ impl App {
                                     ui.add(egui::Label::new(RichText::new("Vale para contas Plus e Pro. O limite é o mesmo dos outros apps em que você entra com o ChatGPT. O acesso fica guardado só neste PC.").color(p.text3).size(12.0)).wrap());
                                     return;
                                 }
-                                if sv.login {
-                                    ui.label(RichText::new(format!("Você entra no site da {} e autoriza o Open-LLMs. A chave é criada sozinha, sem copiar nada.", sv.name)).color(p.text).size(13.5));
+                                let can_login = sv.id != crate::hf::PROVIDER || crate::hf::can_login();
+                                if sv.login && can_login {
+                                    ui.label(RichText::new(format!("Você entra no site do {} e autoriza o Open-LLMs, sem copiar chave.", sv.name)).color(p.text).size(13.5));
                                     ui.add_space(8.0);
                                     if theme::primary_button(ui, p, &format!("Entrar com a conta {}  ↗", sv.name), !busy).clicked() {
                                         act = Some((sv.id, 3));
@@ -1165,7 +1171,7 @@ impl App {
                                     ui.add(egui::Label::new(RichText::new(e).color(p.danger_ink).size(12.5)).wrap());
                                 }
                                 ui.add_space(6.0);
-                                ui.label(RichText::new(format!("A chave fica guardada só neste PC e só é usada para falar com a {}. O uso é cobrado na sua conta da {}.", sv.name, sv.name)).color(p.text3).size(12.0));
+                                ui.label(RichText::new(format!("A chave fica guardada só neste PC e só é usada para falar com a {}. O uso é cobrado na sua conta {}{}.", sv.name, sv.name, if sv.id == crate::hf::PROVIDER { " (contas PRO têm US$ 2 por mês incluídos)" } else { "" })).color(p.text3).size(12.0));
                             });
                         });
                     } else if let Some(e) = self.acct_err.get(sv.id).filter(|_| !connected) {

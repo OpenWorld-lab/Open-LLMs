@@ -79,6 +79,17 @@ pub const SERVICES: &[Service] = &[
         logo: include_bytes!("../assets/logos/openrouter.svg"),
     },
     Service {
+        id: crate::hf::PROVIDER,
+        name: "Hugging Face",
+        blurb: "IAs abertas (DeepSeek, Qwen, Llama…) com o crédito da conta HF",
+        kind: ProviderKind::OpenAiCompatible,
+        base_url: crate::hf::ROUTER,
+        keys_url: "https://huggingface.co/settings/tokens",
+        key_hint: "hf_…",
+        login: true,
+        logo: include_bytes!("../assets/logos/huggingface.svg"),
+    },
+    Service {
         id: "groq",
         name: "Groq",
         blurb: "Respostas muito rápidas, com cota grátis",
@@ -197,6 +208,10 @@ pub fn verify(
     base_url: &str,
     key: &str,
 ) -> Result<Vec<String>, String> {
+    if id == crate::hf::PROVIDER {
+        // a lista de IAs do HF e aberta: a chave e conferida antes
+        crate::hf::whoami(key).map_err(|e| explain(&e))?;
+    }
     if id == "openrouter" {
         let a = ureq::AgentBuilder::new()
             .timeout(std::time::Duration::from_secs(15))

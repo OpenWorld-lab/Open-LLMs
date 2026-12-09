@@ -3,6 +3,7 @@ mod accounts;
 mod app;
 mod chatgpt;
 mod engine;
+mod hf;
 mod llm;
 mod mcp;
 mod mcp_auth;

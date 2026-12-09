@@ -445,6 +445,8 @@ pub struct App {
     pub acct_err: HashMap<String, String>,
     /// Conta do ChatGPT em que a pessoa entrou e o aviso de boas-vindas.
     pub chatgpt_email: Option<String>,
+    /// Conta do Hugging Face em que a pessoa entrou pelo navegador.
+    pub hf_user: Option<String>,
     pub chatgpt_welcome: bool,
     /// O motor do Open-LLMs (o `open-llms api` que o app liga sozinho).
     pub engine: engine::Engine,
@@ -552,6 +554,7 @@ impl App {
             acct_busy: None,
             acct_err: HashMap::new(),
             chatgpt_email: crate::chatgpt::signed_in(),
+            hf_user: crate::hf::signed_in(),
             chatgpt_welcome: false,
             engine: engine::Engine::new(),
             catalog: Vec::new(),
@@ -1712,6 +1715,13 @@ impl App {
                     match result {
                         Ok((key, models)) => {
                             let n = models.len();
+                            if id == crate::hf::PROVIDER {
+                                self.hf_user = if key.is_empty() {
+                                    crate::hf::signed_in()
+                                } else {
+                                    None
+                                };
+                            }
                             let mut name = id.clone();
                             if let Some(p) = self.st.providers.iter_mut().find(|p| p.id == id) {
                                 p.api_key = key;
@@ -1811,9 +1821,18 @@ impl App {
                     tools::open_external(u)
                 }
             };
-            let result = crate::accounts::openrouter_login(&open).and_then(|key| {
-                crate::accounts::verify(&id, p.kind, &p.base_url, &key).map(|m| (key, m))
-            });
+            let result = if id == crate::hf::PROVIDER {
+                // o acesso fica com o modulo do HF (que renova sozinho): a chave fica vazia
+                crate::hf::login(&open).and_then(|_| {
+                    let token = crate::hf::bearer()?;
+                    crate::accounts::verify(&id, p.kind, &p.base_url, &token)
+                        .map(|m| (String::new(), m))
+                })
+            } else {
+                crate::accounts::openrouter_login(&open).and_then(|key| {
+                    crate::accounts::verify(&id, p.kind, &p.base_url, &key).map(|m| (key, m))
+                })
+            };
             let _ = tx.send(Bg::Account { id, result });
             ctx.request_repaint();
         });
@@ -1897,6 +1916,10 @@ impl App {
         if id == crate::chatgpt::PROVIDER {
             self.chatgpt_email = None;
             std::thread::spawn(crate::chatgpt::logout);
+        }
+        if id == crate::hf::PROVIDER {
+            self.hf_user = None;
+            crate::hf::logout();
         }
         if let Some(p) = self.st.providers.iter_mut().find(|p| p.id == id) {
             p.api_key.clear();

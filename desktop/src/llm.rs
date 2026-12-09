@@ -97,8 +97,12 @@ pub fn stream_chat(req: ChatRequest, cancel: Arc<AtomicBool>, mut emit: impl FnM
                 }
             }
             let mut r = a.post(&format!("{}/chat/completions", base(&req.base_url)));
-            if !req.api_key.trim().is_empty() {
-                r = r.set("Authorization", &format!("Bearer {}", req.api_key.trim()));
+            let key = match crate::hf::key_for(&req.base_url, &req.api_key) {
+                Ok(k) => k,
+                Err(e) => return emit(LlmEvent::Error(e)),
+            };
+            if !key.trim().is_empty() {
+                r = r.set("Authorization", &format!("Bearer {}", key.trim()));
             }
             r.send_json(body)
         }
@@ -316,8 +320,9 @@ pub fn list_models(
     let mut r = a.get(&url);
     match kind {
         ProviderKind::OpenAiCompatible => {
-            if !api_key.trim().is_empty() {
-                r = r.set("Authorization", &format!("Bearer {}", api_key.trim()));
+            let key = crate::hf::key_for(base_url, api_key)?;
+            if !key.trim().is_empty() {
+                r = r.set("Authorization", &format!("Bearer {}", key.trim()));
             }
         }
         ProviderKind::AnthropicMessages => {
