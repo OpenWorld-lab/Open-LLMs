@@ -227,7 +227,7 @@ const (
 )
 
 // updEvery e de quanto em quanto tempo o app aberto confere se saiu versao nova.
-var updEvery = 30 * time.Minute
+var updEvery = 5 * time.Minute
 
 type updTickMsg struct{}
 
