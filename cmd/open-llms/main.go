@@ -19,6 +19,7 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/tui"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/ui"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/update"
+	"golang.org/x/term"
 )
 
 var version = "dev"
@@ -295,9 +296,15 @@ func publish(out, dir, name, id, q, srcRepo string) error {
 // hfLogin guarda a chave do Hugging Face no lugar padrao.
 func hfLogin() error {
 	fmt.Println("Crie uma chave com permissao de escrita em https://huggingface.co/settings/tokens")
-	fmt.Print("e cole aqui: ")
+	fmt.Print("e cole aqui (ela nao aparece na tela): ")
 	var t string
-	fmt.Scanln(&t)
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		b, _ := term.ReadPassword(int(os.Stdin.Fd()))
+		t = string(b)
+		fmt.Println()
+	} else {
+		fmt.Scanln(&t)
+	}
 	t = strings.TrimSpace(t)
 	if t == "" {
 		return fmt.Errorf("nenhuma chave colada")

@@ -103,7 +103,16 @@ func CheckAccess(token string) (user string, err error) {
 		} `json:"orgs"`
 		Auth struct {
 			AccessToken struct {
-				Role string `json:"role"`
+				Role        string `json:"role"`
+				FineGrained struct {
+					Scoped []struct {
+						Entity struct {
+							Type string `json:"type"`
+							Name string `json:"name"`
+						} `json:"entity"`
+						Permissions []string `json:"permissions"`
+					} `json:"scoped"`
+				} `json:"fineGrained"`
 			} `json:"accessToken"`
 		} `json:"auth"`
 	}
@@ -113,10 +122,25 @@ func CheckAccess(token string) (user string, err error) {
 	if r := who.Auth.AccessToken.Role; r == "read" {
 		return who.Name, fmt.Errorf("a chave de %s so tem leitura; gere uma com permissao de escrita (write)", who.Name)
 	}
+	member := false
 	for _, o := range who.Orgs {
-		if strings.EqualFold(o.Name, HubOrg) {
-			return who.Name, nil
+		member = member || strings.EqualFold(o.Name, HubOrg)
+	}
+	if member && who.Auth.AccessToken.Role == "fineGrained" {
+		ok := false
+		for _, sc := range who.Auth.AccessToken.FineGrained.Scoped {
+			if sc.Entity.Type == "org" && strings.EqualFold(sc.Entity.Name, HubOrg) {
+				for _, p := range sc.Permissions {
+					ok = ok || p == "repo.write"
+				}
+			}
 		}
+		if !ok {
+			return who.Name, fmt.Errorf("a chave e do tipo Fine-grained e nao pode escrever na %s; em huggingface.co/settings/tokens edite a chave e marque a %s com permissao de escrita em repositorios, ou crie uma do tipo Write", HubOrg, HubOrg)
+		}
+	}
+	if member {
+		return who.Name, nil
 	}
 	return who.Name, fmt.Errorf("a conta %s nao faz parte da organizacao %s no Hugging Face; peca um convite a quem cuida dela", who.Name, HubOrg)
 }

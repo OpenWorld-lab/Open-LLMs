@@ -31,6 +31,8 @@ func (f *fakeHub) handler(t *testing.T, base *string) http.Handler {
 		defer f.mu.Unlock()
 		auth := r.Header.Get("Authorization") == "Bearer chave"
 		switch {
+		case r.URL.Path == "/api/whoami-v2" && r.Header.Get("Authorization") == "Bearer fina":
+			io.WriteString(w, `{"name":"davi","orgs":[{"name":"Openworld-lab"}],"auth":{"accessToken":{"role":"fineGrained","fineGrained":{"scoped":[{"entity":{"type":"user","name":"davi"},"permissions":["repo.write"]}]}}}}`)
 		case r.URL.Path == "/api/whoami-v2":
 			if !auth {
 				w.WriteHeader(401)
@@ -123,6 +125,9 @@ func TestPublish(t *testing.T) {
 		}
 		if _, err := CheckAccess("errada"); err == nil {
 			t.Fatal("aceitou chave errada")
+		}
+		if _, err := CheckAccess("fina"); err == nil || !strings.Contains(err.Error(), "Fine-grained") {
+			t.Fatalf("chave fine-grained sem a organizacao: %v", err)
 		}
 		for i := 0; i < 2; i++ { // a segunda vez o repositorio ja existe
 			f.got = nil
