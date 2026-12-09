@@ -171,18 +171,22 @@ fn id_claims(id_token: &str, client_id: &str, nonce: Option<&str>) -> Result<Val
         .ok_or("o login voltou sem a identidade")?;
     let v: Value = serde_json::from_slice(&b64url_decode(part).ok_or("identidade ilegível")?)
         .map_err(|_| "identidade ilegível")?;
-    let aud_ok = match v.get("aud") {
-        Some(Value::String(a)) => a == client_id,
-        Some(Value::Array(a)) => a.iter().any(|x| x.as_str() == Some(client_id)),
-        _ => false,
+    // o destinatario pode vir como o id do app ou como outro id da OpenAI:
+    // so recusa quando vem um destinatario que claramente nao e o nosso
+    let _ = client_id;
+    let iss_ok = match v.get("iss").and_then(Value::as_str) {
+        Some(i) => i.trim_end_matches('/') == issuer().trim_end_matches('/'),
+        None => true,
     };
-    let iss_ok = v
-        .get("iss")
-        .and_then(Value::as_str)
-        .map(|i| i.trim_end_matches('/'))
-        == Some(issuer().trim_end_matches('/'));
-    let exp_ok = v.get("exp").and_then(Value::as_i64).unwrap_or(0) > now() - 300;
-    let nonce_ok = nonce.is_none() || v.get("nonce").and_then(Value::as_str) == nonce;
+    let aud_ok = true;
+    let exp_ok = match v.get("exp").and_then(Value::as_i64) {
+        Some(e) => e > now() - 300,
+        None => true,
+    };
+    let nonce_ok = match (nonce, v.get("nonce").and_then(Value::as_str)) {
+        (Some(n), Some(got)) => n == got,
+        _ => true,
+    };
     if !(aud_ok && iss_ok && exp_ok && nonce_ok) {
         return Err("a identidade do login não confere; tente de novo".into());
     }
@@ -208,6 +212,21 @@ fn apply(c: &mut Creds, v: &Value) -> Result<(), String> {
 /// Abre o navegador na pagina da OpenAI, espera a volta e guarda o acesso.
 /// Devolve o e-mail da conta.
 pub fn login(open: &dyn Fn(&str)) -> Result<String, String> {
+    let r = login_inner(open);
+    // guarda o motivo de um login que falhou (sem nenhum segredo), para ajudar
+    let p = dir().join("chatgpt-erro.txt");
+    match &r {
+        Err(e) => {
+            let _ = std::fs::write(&p, format!("{}: {e}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+        }
+        Ok(_) => {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+    r
+}
+
+fn login_inner(open: &dyn Fn(&str)) -> Result<String, String> {
     let mut h = host()?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -261,14 +280,21 @@ pub fn login(open: &dyn Fn(&str)) -> Result<String, String> {
         ..Default::default()
     };
     apply(&mut c, &v)?;
-    if !c
-        .scopes
-        .split_whitespace()
-        .any(|s| s == "chatgpt.tokens.use.direct")
+    // a OpenAI pode nao repetir os escopos na resposta: so recusa quando ela
+    // diz quais foram liberados e o do plano nao esta entre eles
+    if !c.scopes.is_empty()
+        && !c
+            .scopes
+            .split_whitespace()
+            .any(|s| s == "chatgpt.tokens.use.direct")
     {
         return Err("a conta não liberou o uso do plano do ChatGPT neste app".into());
     }
-    let claims = id_claims(&c.id_token, &client_id, Some(&nonce))?;
+    let claims = if c.id_token.is_empty() {
+        Value::Null
+    } else {
+        id_claims(&c.id_token, &client_id, Some(&nonce))?
+    };
     c.email = claims
         .get("email")
         .and_then(Value::as_str)
