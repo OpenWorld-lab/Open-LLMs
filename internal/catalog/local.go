@@ -28,7 +28,11 @@ func LoadLocal(modelDir string) {
 			continue
 		}
 		id := strings.TrimSuffix(filepath.Base(p), ".gguf")
-		if _, ok := ByID(id); ok {
+		if i := index(id); i >= 0 {
+			if Models[i].Family == RemoteFamily {
+				// voce mesmo publicou: usa o arquivo que ja esta aqui em vez de baixar de novo
+				Models[i].File = filepath.ToSlash(filepath.Join(LocalDir, filepath.Base(p)))
+			}
 			continue
 		}
 		label, arch := id, ""
@@ -52,3 +56,12 @@ func LoadLocal(modelDir string) {
 
 // MotorArch diz se o motor proprio roda essa arquitetura.
 func MotorArch(arch string) bool { return motorArchs[arch] }
+
+func index(id string) int {
+	for i, m := range Models {
+		if m.ID == id {
+			return i
+		}
+	}
+	return -1
+}

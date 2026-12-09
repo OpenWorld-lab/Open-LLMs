@@ -20,6 +20,7 @@ func TestAddEntryELista(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(b) }))
 	defer srv.Close()
 	RemoteURL = srv.URL
+	RemoteAPI = "http://127.0.0.1:1/api" // API fora do ar: usa o link comum
 	saved := Models
 	defer func() { Models = saved }()
 	home := t.TempDir()
@@ -39,6 +40,7 @@ func TestAddEntryELista(t *testing.T) {
 	// sem internet, usa a copia guardada
 	Models = saved
 	RemoteURL = "http://127.0.0.1:1/nada"
+	RemoteAPI = RemoteURL
 	LoadRemote(home)
 	if m, ok := ByID("y-q4_0"); !ok || m.Repo != "OpenWorld-lab/Y-GGUF" {
 		t.Fatal("copia guardada nao carregou")

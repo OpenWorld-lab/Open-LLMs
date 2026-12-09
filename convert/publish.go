@@ -271,9 +271,11 @@ func (h hub) uploadLFS(repo, path, oid string, size int64, prog func(done, total
 			return fmt.Errorf("tamanho de parte invalido: %q", cs)
 		}
 		var nums []int
+		keys := map[int]string{} // o Hugging Face numera as partes com zeros: "00001"
 		for k := range up.Header {
 			if n, err := strconv.Atoi(k); err == nil {
 				nums = append(nums, n)
+				keys[n] = k
 			}
 		}
 		sort.Ints(nums)
@@ -286,7 +288,7 @@ func (h hub) uploadLFS(repo, path, oid string, size int64, prog func(done, total
 		for i, n := range nums {
 			off := int64(i) * chunk
 			ln := min(chunk, size-off)
-			etag, err := h.put(up.Header[strconv.Itoa(n)], io.NewSectionReader(f, off, ln), ln, nil, func(d int64) {
+			etag, err := h.put(up.Header[keys[n]], io.NewSectionReader(f, off, ln), ln, nil, func(d int64) {
 				if prog != nil {
 					prog(done+d, size)
 				}

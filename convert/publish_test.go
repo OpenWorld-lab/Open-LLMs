@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -60,7 +61,7 @@ func (f *fakeHub) handler(t *testing.T, base *string) http.Handler {
 			if f.chunk > 0 {
 				h := map[string]string{"chunk_size": strconv.Itoa(f.chunk)}
 				for i := 1; int64((i-1)*f.chunk) < size; i++ {
-					h[strconv.Itoa(i)] = *base + "/part/" + strconv.Itoa(i)
+					h[fmt.Sprintf("%05d", i)] = *base + "/part/" + strconv.Itoa(i)
 				}
 				up = map[string]any{"href": *base + "/complete", "header": h}
 			}

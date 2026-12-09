@@ -14,6 +14,10 @@ import (
 // que uma IA nova apareca no seletor de todo mundo sem precisar de versao nova.
 var RemoteURL = "https://raw.githubusercontent.com/OpenWorld-lab/Open-LLMs/main/catalogo.json"
 
+// RemoteAPI entrega a mesma lista sem o cache de alguns minutos do link acima,
+// para uma IA recem-publicada aparecer na hora.
+var RemoteAPI = "https://api.github.com/repos/OpenWorld-lab/Open-LLMs/contents/catalogo.json?ref=main"
+
 // RemoteFamily e o grupo dessas IAs no seletor.
 const RemoteFamily = "Comunidade"
 
@@ -52,16 +56,10 @@ func LoadRemote(home string) {
 }
 
 func fetchRemote(home string) ([]byte, error) {
-	c := &http.Client{Timeout: 4 * time.Second}
-	resp, err := c.Get(RemoteURL)
-	if err != nil {
-		return nil, err
+	b, err := get(RemoteAPI, "application/vnd.github.raw")
+	if err != nil { // limite da API (60 por hora por IP) ou fora do ar: usa o link comum
+		b, err = get(RemoteURL, "")
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("catalogo: %s", resp.Status)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -98,4 +96,24 @@ func addRemote(b []byte) {
 			SizeGB: e.SizeGB, Strong: desc, OwnMotor: e.OwnMotor,
 		})
 	}
+}
+
+func get(url, accept string) ([]byte, error) {
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	req.Header.Set("User-Agent", "open-llms")
+	resp, err := (&http.Client{Timeout: 4 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("catalogo: %s", resp.Status)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }
