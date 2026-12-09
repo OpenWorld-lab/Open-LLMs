@@ -26,6 +26,7 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/backend"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/history"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/memory"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/update"
@@ -48,6 +49,7 @@ const (
 	ovModels
 	ovCommands
 	ovHistory
+	ovMemory
 )
 
 type message struct {
@@ -117,6 +119,7 @@ type Model struct {
 
 	conv     *history.Conv  // conversa atual no disco (nil = ainda nao salva)
 	convs    []history.Conv // lista do historico aberta no Ctrl+R
+	mem      []string       // fatos da memoria (na tela da memoria)
 	keepMsgs bool           // ao carregar a IA, manter a conversa (veio do historico)
 
 	vp  viewport.Model
@@ -136,6 +139,7 @@ var tips = []string{
 	"Nas IAs marcadas com motor próprio, Ctrl+E troca para o motor do Open-LLMs.",
 	"Ctrl+N começa uma conversa nova e libera a memória da conversa.",
 	"Ctrl+R abre o histórico: suas conversas ficam salvas no PC.",
+	"Escreva \"lembra que…\" e todas as IAs vão saber disso nas próximas conversas (Ctrl+L mostra a memória).",
 	"Na primeira vez a IA é baixada; depois abre na hora, mesmo sem internet.",
 }
 
@@ -397,6 +401,8 @@ func (m *Model) key(k tea.KeyMsg) (tea.Cmd, bool) {
 		m.newChat()
 	case "ctrl+r":
 		m.openHistory()
+	case "ctrl+l":
+		m.openMemory()
 	case "ctrl+o":
 		m.openWeb()
 	case "ctrl+e":
@@ -435,11 +441,13 @@ func (m *Model) overlayKey(k tea.KeyMsg) tea.Cmd {
 		n = len(m.filtered())
 	case ovHistory:
 		n = len(m.filteredConvs())
+	case ovMemory:
+		n = len(m.mem)
 	default:
 		n = len(m.commands())
 	}
 	switch k.String() {
-	case "esc", "ctrl+p", "ctrl+k", "ctrl+r":
+	case "esc", "ctrl+p", "ctrl+k", "ctrl+r", "ctrl+l":
 		m.closeOverlay()
 	case "up", "ctrl+up":
 		if n > 0 {
@@ -454,6 +462,15 @@ func (m *Model) overlayKey(k tea.KeyMsg) tea.Cmd {
 			m.q, m.ovCur = string(r[:len(r)-1]), 0
 		}
 	case "ctrl+d":
+		if m.ov == ovMemory && n > 0 {
+			if err := memory.Delete(m.r.Home, m.ovCur); err != nil {
+				m.notice = sErr.Render("Não consegui apagar: " + err.Error())
+			}
+			m.mem = memory.Load(m.r.Home)
+			if m.ovCur > 0 && m.ovCur >= len(m.mem) {
+				m.ovCur--
+			}
+		}
 		if m.ov == ovHistory && n > 0 {
 			c := m.filteredConvs()[m.ovCur]
 			if err := history.Delete(m.r.Home, c.ID); err != nil {
@@ -477,6 +494,15 @@ func (m *Model) overlayKey(k tea.KeyMsg) tea.Cmd {
 			}
 		}
 	case "enter":
+		if m.ov == ovMemory {
+			if strings.TrimSpace(m.q) != "" {
+				m.remember(m.q)
+				m.q = ""
+				m.mem = memory.Load(m.r.Home)
+				m.ovCur = max(0, len(m.mem)-1)
+			}
+			break
+		}
 		if n == 0 {
 			break
 		}
@@ -499,7 +525,9 @@ func (m *Model) overlayKey(k tea.KeyMsg) tea.Cmd {
 			if k.Type == tea.KeySpace {
 				m.q += " "
 			}
-			m.ovCur = 0
+			if m.ov != ovMemory {
+				m.ovCur = 0
+			}
 		}
 	}
 	return nil
@@ -527,6 +555,7 @@ func (m *Model) commands() []command {
 		{"Trocar de IA", "ctrl+p", func() { m.open(ovModels) }},
 		{"Nova conversa", "ctrl+n", m.newChat},
 		{"Histórico de conversas", "ctrl+r", m.openHistory},
+		{"Memória: o que as IAs lembram de você", "ctrl+l", m.openMemory},
 	}
 	if m.ph == generating {
 		cs = append(cs, command{"Parar a resposta", "esc", func() {
@@ -690,8 +719,15 @@ func (m *Model) send(text string) {
 			hist = append(hist, backend.Msg{Role: role, Content: mm.text})
 		}
 	}
+	// a memoria entre conversas vai no comeco da primeira mensagem
+	if p := memory.Prompt(memory.Load(m.r.Home)); p != "" && len(hist) > 0 {
+		hist[0].Content = p + "\n" + hist[0].Content
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel, m.ph, m.genStart, m.genChars, m.notice = cancel, generating, time.Now(), 0, ""
+	if f, ok := memory.Detect(text); ok {
+		m.remember(f) // guarda antes de responder; vale nas proximas conversas
+	}
 	m.layout()
 	m.refresh()
 	be, t0 := m.be, time.Now()
@@ -719,6 +755,26 @@ func (m *Model) saveConv() {
 	}
 	if err := history.Save(m.r.Home, m.conv); err != nil {
 		m.notice = sErr.Render("Não consegui salvar a conversa: " + err.Error())
+	}
+}
+
+// ---------- memoria entre conversas ----------
+
+func (m *Model) openMemory() {
+	m.mem = memory.Load(m.r.Home)
+	m.open(ovMemory)
+}
+
+// remember guarda um fato na memoria e avisa embaixo.
+func (m *Model) remember(fact string) {
+	added, err := memory.Add(m.r.Home, fact)
+	switch {
+	case err != nil:
+		m.notice = sErr.Render("Não consegui guardar na memória: " + err.Error())
+	case added:
+		m.notice = sOK.Render("● ") + sDim.Render("Guardei na memória (Ctrl+L para ver).")
+	default:
+		m.notice = sDim.Render("Isso já estava na memória.")
 	}
 }
 

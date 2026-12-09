@@ -28,6 +28,8 @@ O **Ctrl+P** abre o seletor de IA por cima da tela, com busca. Cada IA tem uma b
 
 O **Ctrl+R** abre o histórico: toda conversa fica salva no seu PC (em `~/.open-llms/conversas`), com busca pelo texto. Enter reabre a conversa com a mesma IA e dá para continuar de onde parou; Ctrl+D apaga.
 
+A **memória** vale entre conversas: escreva "lembra que…" (por exemplo, *lembra que meu nome é Davi e eu programo em Go*) e toda conversa nova, em qualquer IA, começa sabendo disso. O **Ctrl+L** mostra o que está guardado: dá para escrever um item novo e apertar Enter, ou apagar com Ctrl+D. A memória fica só no seu PC, em `~/.open-llms/memoria.txt`; cada pessoa (cada usuário do computador) tem a sua, junto com o seu histórico.
+
 O **Ctrl+K** abre a lista de comandos:
 
 <p align="center"><img src="docs/img/4-comandos.png" width="820" alt="Lista de comandos (Ctrl+K)"></p>
@@ -41,6 +43,7 @@ O **Ctrl+K** abre a lista de comandos:
 | `Esc` | parar a resposta no meio |
 | `Ctrl+N` | conversa nova |
 | `Ctrl+R` | histórico de conversas (no histórico, `Ctrl+D` apaga) |
+| `Ctrl+L` | memória: o que as IAs lembram de você entre conversas |
 | `Ctrl+O` | abrir a interface web no navegador |
 | `Ctrl+E` | IAs com "motor próprio": trocar entre o llama.cpp e o motor Open-LLMs |
 | `Ctrl+D` | no seletor: apagar a IA do disco |

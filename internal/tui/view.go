@@ -11,6 +11,7 @@ import (
 
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/history"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/memory"
 )
 
 // Logo grande: blocos no degrade da marca e sombra azul escura.
@@ -122,6 +123,8 @@ func (m *Model) View() string {
 		base = place(base, m.commandsModal(), m.w, m.h)
 	case ovHistory:
 		base = place(base, m.historyModal(), m.w, m.h)
+	case ovMemory:
+		base = place(base, m.memoryModal(), m.w, m.h)
 	}
 	return paint(base, m.w, bgApp)
 }
@@ -409,6 +412,9 @@ func (m *Model) refresh() {
 func (m *Model) modal(title string, body []string, w int) string {
 	iw := w - 4
 	q := sDim.Render("buscar…")
+	if m.ov == ovMemory {
+		q = sDim.Render("escreva algo para as IAs lembrarem e aperte Enter…")
+	}
 	if m.q != "" {
 		q = sText.Render(m.q) + sAccent.Render("▏")
 	}
@@ -596,6 +602,37 @@ func (m *Model) historyModal() string {
 	}
 	foot := sDim.Render(cut(fmt.Sprintf("%d conversas · salvas em %s", len(m.convs), shortHome(history.Dir(m.r.Home))), iw))
 	return m.modal("Histórico", append(rows, "", foot, keys("↑↓", "escolher", "enter", "abrir", "ctrl+d", "apagar")), w)
+}
+
+// memoryModal mostra o que as IAs lembram entre conversas.
+func (m *Model) memoryModal() string {
+	w := min(84, m.w-4)
+	iw := w - 4
+	maxRows := max(3, m.h-16)
+	first := 0
+	if m.ovCur >= maxRows {
+		first = m.ovCur - maxRows + 1
+	}
+	var rows []string
+	for k := first; k < len(m.mem) && k < first+maxRows; k++ {
+		line := sText.Render(cut(m.mem[k], iw-3))
+		if k == m.ovCur {
+			line = gradient("▌", false) + paint(" "+line, iw-1, bgSel)
+		} else {
+			line = "  " + line
+		}
+		rows = append(rows, line)
+	}
+	if len(m.mem) == 0 {
+		rows = append(rows, sDim.Render(cut("Vazia. Escreva aqui em cima, ou na conversa: \"lembra que…\".", iw)))
+	}
+	foot := []string{
+		sDim.Render(cut("Toda conversa nova começa sabendo disso, em todas as IAs.", iw)),
+		sDim.Render(cut(fmt.Sprintf("%d itens · só no seu PC, em %s", len(m.mem), shortHome(memory.Path(m.r.Home))), iw)),
+	}
+	body := append(rows, "")
+	body = append(body, foot...)
+	return m.modal("Memória", append(body, keys("enter", "guardar", "↑↓", "escolher", "ctrl+d", "apagar")), w)
 }
 
 // when mostra a data de um jeito curto: "hoje 14:32", "ontem 09:10", "02/12".
