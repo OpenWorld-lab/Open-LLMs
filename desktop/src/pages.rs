@@ -240,7 +240,7 @@ impl App {
                 "IA",
                 &[
                     (Section::LocalServer, "Motor do Open-LLMs"),
-                    (Section::Providers, "Provedores de IA"),
+                    (Section::Providers, "Contas de IA"),
                     (Section::Agents, "Agente"),
                 ],
             ),
@@ -1027,34 +1027,230 @@ impl App {
     }
 
     fn s_providers(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        Self::head(ui, p, "Provedores de IA", "De onde vêm as IAs: o motor do Open-LLMs neste PC ou serviços na internet com a sua chave.");
+        Self::head(
+            ui,
+            p,
+            "Contas de IA",
+            "Conecte as suas contas de serviços de IA para usar as IAs deles nas conversas, junto com as deste PC.",
+        );
+        // o motor deste PC
+        let mut go_engine = false;
+        if let Some(pr) = self
+            .st
+            .providers
+            .iter_mut()
+            .find(|pr| pr.id == engine::PROVIDER)
+        {
+            card(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    theme::switch(ui, p, &mut pr.enabled);
+                    ui.label(RichText::new(&pr.name).font(theme::strong(15.0)).color(p.text_strong));
+                    theme::badge(ui, "NESTE PC", p.primary_ink, p.primary_subtle);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::ghost_button(ui, p, "Ver o motor e as IAs", true).clicked() {
+                            go_engine = true;
+                        }
+                    });
+                });
+                ui.label(RichText::new("Liga sozinho com o app. As IAs ficam no seu PC e não mandam nada para a internet.").color(p.muted).size(13.0));
+            });
+        }
+        ui.add_space(22.0);
+        theme::section_label(ui, p, "Contas");
+        ui.add_space(4.0);
+        let mut act: Option<(&'static str, u8)> = None; // 0 abrir, 1 fechar, 2 conectar, 3 entrar, 4 desconectar, 5 pagina, 6 usar
+        card(p).inner_margin(egui::Margin::symmetric(0, 6)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (n, sv) in crate::accounts::SERVICES.iter().enumerate() {
+                let Some(pr) = self.st.provider(sv.id) else { continue };
+                let plan = pr.kind == ProviderKind::ChatGptPlan;
+                let connected = pr.enabled
+                    && if plan { self.chatgpt_email.is_some() } else { !pr.api_key.trim().is_empty() };
+                let models = pr.models.len();
+                let busy = self.acct_busy.as_deref() == Some(sv.id);
+                let open = !connected && self.acct_open.as_deref() == Some(sv.id);
+                if n > 0 {
+                    let r = ui.available_rect_before_wrap();
+                    ui.painter().hline(r.left() + 20.0..=r.right() - 20.0, r.top(), Stroke::new(1.0_f32, p.panel_border));
+                }
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        // a logo da marca num quadrado branco, como icone de app
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
+                        ui.painter().rect(r, CornerRadius::same(10), egui::Color32::WHITE, Stroke::new(1.0_f32, if p.dark { egui::Color32::TRANSPARENT } else { p.panel_border }), egui::StrokeKind::Inside);
+                        egui::Image::from_bytes(format!("bytes://logo-{}.svg", sv.id), sv.logo)
+                            .fit_to_exact_size(egui::vec2(22.0, 22.0))
+                            .paint_at(ui, egui::Rect::from_center_size(r.center(), egui::vec2(22.0, 22.0)));
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            ui.add_space(1.0);
+                            ui.label(RichText::new(sv.name).font(theme::strong(15.0)).color(p.text_strong));
+                            let sub = match (&self.chatgpt_email, plan && connected) {
+                                (Some(e), true) if !e.is_empty() => e.clone(),
+                                _ => sv.blurb.to_string(),
+                            };
+                            ui.label(RichText::new(sub).color(p.muted).size(13.0));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if connected {
+                                if theme::small_button(ui, p, "Desconectar").clicked() {
+                                    act = Some((sv.id, 4));
+                                }
+                                if models > 0 && theme::small_button(ui, p, "Usar").on_hover_text("Escolher uma IA desta conta para as conversas").clicked() {
+                                    act = Some((sv.id, 6));
+                                }
+                                ui.label(RichText::new(format!("{models} IAs")).color(p.text3).size(12.5));
+                                theme::badge(ui, "CONECTADA", p.ok_ink, p.ok_subtle);
+                            } else if busy {
+                                ui.label(RichText::new(if sv.login { "Esperando o login no navegador…" } else { "Conferindo a chave…" }).color(p.muted).size(13.0));
+                                ui.add(egui::Spinner::new().size(16.0).color(p.primary_ink));
+                            } else if open {
+                                if theme::small_button(ui, p, "Cancelar").clicked() {
+                                    act = Some((sv.id, 1));
+                                }
+                            } else if theme::ghost_button(ui, p, if plan { "Entrar" } else { "Conectar" }, true).clicked() {
+                                act = Some((sv.id, 0));
+                            }
+                        });
+                    });
+                    if open || (busy && !connected) {
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(48.0);
+                            ui.vertical(|ui| {
+                                if plan {
+                                    ui.add(egui::Label::new(RichText::new("Você entra com a sua conta do ChatGPT e as conversas usam o limite de uso do seu plano Plus ou Pro. Sem chave e sem custo extra.").color(p.text).size(13.5)).wrap());
+                                    ui.add_space(8.0);
+                                    if theme::primary_button(ui, p, "Continuar com o ChatGPT  ↗", !busy).clicked() {
+                                        act = Some((sv.id, 3));
+                                    }
+                                    if let Some(e) = self.acct_err.get(sv.id) {
+                                        ui.add_space(6.0);
+                                        ui.add(egui::Label::new(RichText::new(e).color(p.danger_ink).size(12.5)).wrap());
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.add(egui::Label::new(RichText::new("Vale para contas Plus e Pro. O limite é o mesmo dos outros apps em que você entra com o ChatGPT. O acesso fica guardado só neste PC.").color(p.text3).size(12.0)).wrap());
+                                    return;
+                                }
+                                if sv.login {
+                                    ui.label(RichText::new(format!("Você entra no site da {} e autoriza o Open-LLMs. A chave é criada sozinha, sem copiar nada.", sv.name)).color(p.text).size(13.5));
+                                    ui.add_space(8.0);
+                                    if theme::primary_button(ui, p, &format!("Entrar com a conta {}  ↗", sv.name), !busy).clicked() {
+                                        act = Some((sv.id, 3));
+                                    }
+                                    ui.add_space(12.0);
+                                    ui.label(RichText::new("Ou, se já tiver uma chave, cole aqui:").color(p.muted).size(13.0));
+                                } else {
+                                    ui.label(RichText::new(format!("1. Crie uma chave na página da {}.", sv.name)).color(p.text).size(13.5));
+                                    ui.add_space(6.0);
+                                    if theme::ghost_button(ui, p, "Abrir a página de chaves  ↗", true).clicked() {
+                                        act = Some((sv.id, 5));
+                                    }
+                                    ui.add_space(12.0);
+                                    ui.label(RichText::new("2. Cole a chave aqui:").color(p.text).size(13.5));
+                                }
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    let hint = if sv.key_hint.is_empty() { "cole a chave".to_string() } else { format!("cole a chave ({})", sv.key_hint) };
+                                    let field = ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.acct_key).password(true).margin(theme::FIELD).desired_width((ui.available_width() - 120.0).clamp(160.0, 360.0)).hint_text(hint));
+                                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    if (theme::primary_button(ui, p, "Conectar", !busy && !self.acct_key.trim().is_empty()).clicked() || enter) && !busy {
+                                        act = Some((sv.id, 2));
+                                    }
+                                });
+                                if let Some(e) = self.acct_err.get(sv.id) {
+                                    ui.add_space(6.0);
+                                    ui.add(egui::Label::new(RichText::new(e).color(p.danger_ink).size(12.5)).wrap());
+                                }
+                                ui.add_space(6.0);
+                                ui.label(RichText::new(format!("A chave fica guardada só neste PC e só é usada para falar com a {}. O uso é cobrado na sua conta da {}.", sv.name, sv.name)).color(p.text3).size(12.0));
+                            });
+                        });
+                    } else if let Some(e) = self.acct_err.get(sv.id).filter(|_| !connected) {
+                        ui.label(RichText::new(e).color(p.danger_ink).size(12.5));
+                    }
+                });
+            }
+        });
+        if let Some((id, a)) = act {
+            match a {
+                0 => {
+                    self.acct_open = Some(id.into());
+                    self.acct_key.clear();
+                    self.acct_err.remove(id);
+                }
+                1 => {
+                    self.acct_open = None;
+                    self.acct_key.clear();
+                }
+                2 => {
+                    let k = std::mem::take(&mut self.acct_key);
+                    self.connect_account(id, k);
+                }
+                3 if id == crate::chatgpt::PROVIDER => self.login_chatgpt(),
+                3 => self.login_account(id),
+                4 => self.disconnect_account(id),
+                5 => {
+                    if let Some(sv) = crate::accounts::service(id) {
+                        crate::tools::open_external(sv.keys_url);
+                    }
+                }
+                _ => {
+                    if let Some(m) = self
+                        .st
+                        .provider(id)
+                        .and_then(|pr| pr.models.first().cloned())
+                    {
+                        self.st.model_provider = id.into();
+                        self.st.model = m;
+                        self.notify(
+                            "IA escolhida: troque quando quiser no menu de IAs da conversa",
+                        );
+                    }
+                }
+            }
+        }
+        ui.add_space(8.0);
+        ui.add(egui::Label::new(RichText::new("A Anthropic não deixa outros apps usarem o login do Claude (planos Pro e Max): com ela, use uma chave da API. O ChatGPT tem login oficial para apps de código aberto como o Open-LLMs.").color(p.text3).size(12.0)).wrap());
+        // servidores que a pessoa mesma configura
+        ui.add_space(22.0);
+        theme::section_label(ui, p, "Outros servidores");
+        ui.add(egui::Label::new(RichText::new("Qualquer servidor no formato da API de chat da OpenAI ou da API de mensagens da Anthropic, neste PC ou na internet.").color(p.muted).size(13.0)).wrap());
+        ui.add_space(8.0);
         let mut remove = None;
         let mut refresh = None;
         let mut use_it = None;
-        let mut go_engine = false;
         for (i, pr) in self.st.providers.iter_mut().enumerate() {
+            if pr.id == engine::PROVIDER || crate::accounts::service(&pr.id).is_some() {
+                continue;
+            }
             card(p).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if pr.id == engine::PROVIDER {
-                    ui.horizontal(|ui| {
-                        theme::switch(ui, p, &mut pr.enabled);
-                        ui.label(RichText::new(&pr.name).font(theme::strong(15.0)).color(p.text_strong));
-                        theme::badge(ui, "NESTE PC", p.primary_ink, p.primary_subtle);
-                    });
-                    ui.label(RichText::new("Liga sozinho com o app. As IAs ficam no seu PC e não mandam nada para a internet.").color(p.muted).size(13.0));
-                    ui.add_space(6.0);
-                    if theme::ghost_button(ui, p, "Ver o motor e as IAs", true).clicked() {
-                        go_engine = true;
-                    }
-                    return;
-                }
                 ui.horizontal(|ui| {
                     theme::switch(ui, p, &mut pr.enabled);
-                    ui.add(egui::TextEdit::singleline(&mut pr.name).margin(theme::FIELD).desired_width(220.0).font(theme::strong(15.0)));
-                    egui::ComboBox::from_id_salt(("kind", i)).selected_text(pr.kind.label()).width(250.0).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut pr.kind, ProviderKind::OpenAiCompatible, ProviderKind::OpenAiCompatible.label());
-                        ui.selectable_value(&mut pr.kind, ProviderKind::AnthropicMessages, ProviderKind::AnthropicMessages.label());
-                    });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut pr.name)
+                            .margin(theme::FIELD)
+                            .desired_width(220.0)
+                            .font(theme::strong(15.0)),
+                    );
+                    egui::ComboBox::from_id_salt(("kind", i))
+                        .selected_text(pr.kind.label())
+                        .width(250.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut pr.kind,
+                                ProviderKind::OpenAiCompatible,
+                                ProviderKind::OpenAiCompatible.label(),
+                            );
+                            ui.selectable_value(
+                                &mut pr.kind,
+                                ProviderKind::AnthropicMessages,
+                                ProviderKind::AnthropicMessages.label(),
+                            );
+                        });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::small_button(ui, p, "Apagar").clicked() {
                             remove = Some(i);
@@ -1062,24 +1258,45 @@ impl App {
                     });
                 });
                 ui.add_space(4.0);
-                egui::Grid::new(("prov", i)).num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label("Endereço");
-                    ui.add(egui::TextEdit::singleline(&mut pr.base_url).margin(theme::FIELD).desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0)));
-                    ui.end_row();
-                    ui.label("Chave da API");
-                    ui.add(egui::TextEdit::singleline(&mut pr.api_key).margin(theme::FIELD).password(true).desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0)).hint_text("cole aqui a sua chave"));
-                    ui.end_row();
-                });
+                egui::Grid::new(("prov", i))
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Endereço");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut pr.base_url)
+                                .margin(theme::FIELD)
+                                .desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0)),
+                        );
+                        ui.end_row();
+                        ui.label("Chave da API");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut pr.api_key)
+                                .margin(theme::FIELD)
+                                .password(true)
+                                .desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0))
+                                .hint_text("se o servidor pedir"),
+                        );
+                        ui.end_row();
+                    });
                 let url = pr.base_url.trim();
                 if !(url.starts_with("http://") || url.starts_with("https://")) {
-                    ui.label(RichText::new("O endereço precisa começar com http:// ou https://").color(p.danger_ink).size(12.5));
+                    ui.label(
+                        RichText::new("O endereço precisa começar com http:// ou https://")
+                            .color(p.danger_ink)
+                            .size(12.5),
+                    );
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if ui.button("Buscar IAs").clicked() {
                         refresh = Some(pr.id.clone());
                     }
-                    let status = self.model_status.get(&pr.id).cloned().unwrap_or_else(|| format!("{} IAs conhecidas", pr.models.len()));
+                    let status = self
+                        .model_status
+                        .get(&pr.id)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{} IAs conhecidas", pr.models.len()));
                     ui.label(RichText::new(status).color(p.text3).size(12.5));
                     if let Some(first) = pr.models.first() {
                         if theme::small_button(ui, p, "Usar a primeira").clicked() {
@@ -1090,28 +1307,19 @@ impl App {
             });
             ui.add_space(12.0);
         }
-        ui.horizontal(|ui| {
-            if theme::ghost_button(ui, p, "+ Adicionar provedor", true).clicked() {
-                let taken: Vec<String> = self.st.providers.iter().map(|p| p.id.clone()).collect();
-                let id = slug("Provedor", &taken);
-                self.st.providers.push(Provider {
-                    id,
-                    name: "Meu provedor".into(),
-                    kind: ProviderKind::OpenAiCompatible,
-                    base_url: "http://localhost:8000/v1".into(),
-                    api_key: String::new(),
-                    models: Vec::new(),
-                    enabled: true,
-                });
-            }
-            if theme::ghost_button(ui, p, "Recolocar os provedores padrão", true).clicked() {
-                for d in default_providers() {
-                    if !self.st.providers.iter().any(|p| p.id == d.id) {
-                        self.st.providers.push(d);
-                    }
-                }
-            }
-        });
+        if theme::ghost_button(ui, p, "+ Adicionar servidor", true).clicked() {
+            let taken: Vec<String> = self.st.providers.iter().map(|p| p.id.clone()).collect();
+            let id = slug("Servidor", &taken);
+            self.st.providers.push(Provider {
+                id,
+                name: "Meu servidor".into(),
+                kind: ProviderKind::OpenAiCompatible,
+                base_url: "http://localhost:8000/v1".into(),
+                api_key: String::new(),
+                models: Vec::new(),
+                enabled: true,
+            });
+        }
         if let Some(i) = remove {
             self.st.providers.remove(i);
         }

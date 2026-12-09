@@ -77,6 +77,9 @@ fn describe(e: ureq::Error) -> String {
 
 /// Streams a reply, calling `emit` for every piece. Stops early when `cancel` is set.
 pub fn stream_chat(req: ChatRequest, cancel: Arc<AtomicBool>, mut emit: impl FnMut(LlmEvent)) {
+    if req.kind == ProviderKind::ChatGptPlan {
+        return stream_responses(req, cancel, emit);
+    }
     let a = agent();
     let result = match req.kind {
         ProviderKind::OpenAiCompatible => {
@@ -112,6 +115,7 @@ pub fn stream_chat(req: ChatRequest, cancel: Arc<AtomicBool>, mut emit: impl FnM
                 .set("anthropic-version", "2023-06-01")
                 .send_json(body)
         }
+        ProviderKind::ChatGptPlan => unreachable!(),
     };
     let resp = match result {
         Ok(r) => r,
@@ -184,6 +188,7 @@ pub fn stream_chat(req: ChatRequest, cancel: Arc<AtomicBool>, mut emit: impl FnM
                 .pointer("/choices/0/delta/content")
                 .and_then(|c| c.as_str()),
             ProviderKind::AnthropicMessages => v.pointer("/delta/text").and_then(|c| c.as_str()),
+            ProviderKind::ChatGptPlan => None,
         };
         if let Some(p) = piece {
             if !p.is_empty() {
@@ -196,16 +201,119 @@ pub fn stream_chat(req: ChatRequest, cancel: Arc<AtomicBool>, mut emit: impl FnM
     emit(LlmEvent::Done);
 }
 
+/// Conversa usando o plano do ChatGPT: API Responses da OpenAI com o acesso
+/// do login, sempre em pedacos e sem guardar nada la (store: false).
+fn stream_responses(req: ChatRequest, cancel: Arc<AtomicBool>, mut emit: impl FnMut(LlmEvent)) {
+    let token = match crate::chatgpt::bearer() {
+        Ok(t) => t,
+        Err(e) => return emit(LlmEvent::Error(e)),
+    };
+    let input: Vec<_> = req
+        .messages
+        .iter()
+        .map(|(r, c)| serde_json::json!({"role": r, "content": c}))
+        .collect();
+    let mut body =
+        serde_json::json!({"model": req.model, "input": input, "store": false, "stream": true});
+    if !req.system.trim().is_empty() {
+        body["instructions"] = serde_json::Value::String(req.system.clone());
+    }
+    let resp = match agent()
+        .post(&format!("{}/responses", base(&req.base_url)))
+        .set("Authorization", &format!("Bearer {token}"))
+        .send_json(body)
+    {
+        Ok(r) => r,
+        Err(e) => return emit(LlmEvent::Error(describe(e))),
+    };
+    for line in BufReader::new(resp.into_reader()).lines() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => {
+                return emit(LlmEvent::Error(format!(
+                    "A resposta foi cortada no meio: {e}"
+                )))
+            }
+        };
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(data.trim()) else {
+            continue;
+        };
+        let s = |p: &str| {
+            v.pointer(p)
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        match v.get("type").and_then(|t| t.as_str()).unwrap_or("") {
+            "response.output_text.delta" => emit(LlmEvent::Delta(s("/delta"))),
+            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
+                emit(LlmEvent::Think(s("/delta")))
+            }
+            "response.completed" => {
+                let tokens = v
+                    .pointer("/response/usage/output_tokens")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0);
+                if tokens > 0 {
+                    emit(LlmEvent::Stats { tok_s: 0.0, tokens });
+                }
+                break;
+            }
+            "response.failed" => {
+                return emit(LlmEvent::Error(crate::chatgpt::explain(
+                    &s("/response/error/code"),
+                    &s("/response/error/message"),
+                )))
+            }
+            "response.incomplete" => {
+                emit(LlmEvent::Delta(
+                    "\n\n_(a resposta parou antes do fim)_".into(),
+                ));
+                break;
+            }
+            "error" => {
+                let code = if s("/code").is_empty() {
+                    s("/error/code")
+                } else {
+                    s("/code")
+                };
+                let msg = if s("/message").is_empty() {
+                    s("/error/message")
+                } else {
+                    s("/message")
+                };
+                return emit(LlmEvent::Error(crate::chatgpt::explain(&code, &msg)));
+            }
+            _ => {}
+        }
+    }
+    emit(LlmEvent::Done);
+}
+
 /// Asks a provider which models it offers.
 pub fn list_models(
     kind: ProviderKind,
     base_url: &str,
     api_key: &str,
 ) -> Result<Vec<String>, String> {
+    if kind == ProviderKind::ChatGptPlan {
+        return crate::chatgpt::models();
+    }
     let a = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_secs(15))
         .build();
-    let mut r = a.get(&format!("{}/models", base(base_url)));
+    let url = match kind {
+        // a Anthropic manda de 20 em 20 se ninguem pedir mais
+        ProviderKind::AnthropicMessages => format!("{}/models?limit=1000", base(base_url)),
+        _ => format!("{}/models", base(base_url)),
+    };
+    let mut r = a.get(&url);
     match kind {
         ProviderKind::OpenAiCompatible => {
             if !api_key.trim().is_empty() {
@@ -217,6 +325,7 @@ pub fn list_models(
                 .set("x-api-key", api_key.trim())
                 .set("anthropic-version", "2023-06-01");
         }
+        ProviderKind::ChatGptPlan => {}
     }
     let v: serde_json::Value = r
         .call()

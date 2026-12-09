@@ -77,7 +77,11 @@ O que dá para fazer nele:
 - **Acesso à internet.** O agente pesquisa na web e abre páginas para ler; a página aberta também aparece no painel Navegador da sessão.
 - **Painéis em cada sessão:** Terminal, Caderno (Python, guardando as variáveis entre células), Navegador e Arquivos (ler, editar e citar no chat com `@arquivo`).
 - **Memória**, a mesma do terminal: o que as IAs lembram de você entre conversas, em Configurações → Motor do Open-LLMs.
-- **Outros provedores**, se quiser: qualquer serviço no formato da API de chat da OpenAI ou da Anthropic, com a sua chave.
+- **Contas de IA** (Configurações → Contas de IA): use as IAs da internet junto com as do PC.
+  - **ChatGPT com o seu plano Plus ou Pro**, sem chave: o botão "Continuar com o ChatGPT" abre o login da OpenAI no navegador, pelo caminho oficial dela para apps de código aberto. As conversas usam o limite de uso do seu plano.
+  - **OpenRouter** com login pelo navegador: centenas de IAs com uma conta só, sem copiar chave.
+  - **Anthropic, OpenAI, Google Gemini, Groq, DeepSeek, Mistral e xAI** com a chave da API de cada um: o app abre a página de chaves, você cola e ele confere na hora. A Anthropic não deixa outros apps usarem o login do Claude (Pro e Max), por isso com ela é só por chave.
+  - Chaves e logins ficam guardados só neste PC. Também dá para usar qualquer outro servidor no formato da API de chat da OpenAI ou da Anthropic.
 - **Servidores MCP.** Ligue ferramentas de outros programas, rodando neste PC (ex.: `npx -y @modelcontextprotocol/server-filesystem C:/Projetos`) ou por um endereço na internet, em Configurações → Servidores MCP. Servidores na internet que pedem login com a sua conta mostram **Entrar com a sua conta**: o login abre no navegador, o app guarda neste PC o acesso que o servidor devolve e renova sozinho quando vence (dá para sair em **Sair da conta**). Servidores que usam uma chave fixa recebem a chave nos cabeçalhos. Funciona o formato http atual e o antigo (por eventos, endereços terminados em `/sse`). O agente vê as ferramentas e usa com a sua aprovação.
 - **Skills.** Instruções prontas para certas tarefas: uma pasta com um `SKILL.md` (nome, descrição e os passos). O agente lê a skill certa quando a tarefa pede, ou você escreve `/nome-da-skill` no começo da mensagem. Valem as suas (Configurações → Skills) e as da pasta `.open-llms/skills` de cada projeto.
 - **Plugins.** Pacotes que juntam skills e servidores MCP, instalados de um repositório Git ou de uma pasta (Configurações → Plugins). Formato logo abaixo.
@@ -90,6 +94,8 @@ O que dá para fazer nele:
 <p align="center"><img src="docs/img/8-app-mcp.png" width="820" alt="O agente usando uma ferramenta de um servidor MCP"></p>
 
 <p align="center"><img src="docs/img/9-app-extensoes.png" width="820" alt="Servidores MCP nas configurações do app"></p>
+
+<p align="center"><img src="docs/img/10-app-contas.png" width="820" alt="Contas de IA conectadas: ChatGPT, Anthropic e OpenRouter"></p>
 
 ### Fazer um plugin
 

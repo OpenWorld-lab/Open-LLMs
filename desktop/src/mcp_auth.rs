@@ -316,7 +316,7 @@ pub fn discover(url: &str) -> Result<Meta, String> {
 
 // ---------- pequenas ajudas ----------
 
-fn b64url(data: &[u8]) -> String {
+pub fn b64url(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
     for c in data.chunks(3) {
@@ -367,19 +367,89 @@ fn dec(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-fn query(q: &str) -> HashMap<String, String> {
+pub fn query(q: &str) -> HashMap<String, String> {
     q.split('&')
         .filter_map(|p| p.split_once('=').map(|(k, v)| (dec(k), dec(v))))
         .collect()
 }
 
-fn random(n: usize) -> Result<Vec<u8>, String> {
+pub fn random(n: usize) -> Result<Vec<u8>, String> {
     let mut b = vec![0u8; n];
     getrandom::getrandom(&mut b).map_err(|e| e.to_string())?;
     Ok(b)
 }
 
 const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Open-LLMs</title><body style=\"font-family:system-ui,sans-serif;background:#0f1115;color:#e8eaed;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h2 style=\"font-weight:600\">Pronto, você entrou.</h2><p>Pode fechar esta aba e voltar ao Open-LLMs.</p></div>";
+
+/// Espera o navegador voltar para o endereco local (/callback) com o codigo
+/// do login, por ate 5 minutos. Confere o `state` para nao aceitar respostas
+/// de outro login.
+pub fn wait_code(listener: std::net::TcpListener, state: &str) -> Result<String, String> {
+    let q = wait_callback(listener, "/callback", state)?;
+    q.get("code")
+        .cloned()
+        .ok_or_else(|| "o login voltou sem o código".into())
+}
+
+/// Como `wait_code`, num caminho escolhido, devolvendo tudo o que voltou.
+pub fn wait_callback(
+    listener: std::net::TcpListener,
+    path: &str,
+    state: &str,
+) -> Result<HashMap<String, String>, String> {
+    let prefix = format!("{path}?");
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(300);
+    loop {
+        if Instant::now() > deadline {
+            return Err("o login não terminou em 5 minutos; tente de novo".into());
+        }
+        let (mut s, _) = match listener.accept() {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let _ = s.set_nonblocking(false);
+        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut line = String::new();
+        let _ = BufReader::new(&s).read_line(&mut line);
+        let target = line.split_whitespace().nth(1).unwrap_or("");
+        let Some(q) = target.strip_prefix(prefix.as_str()) else {
+            let _ = s.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            continue;
+        };
+        let q = query(q);
+        let ok = q.get("state").map(String::as_str) == Some(state);
+        let page = if ok && q.contains_key("code") {
+            DONE_PAGE.to_string()
+        } else {
+            DONE_PAGE.replace("Pronto, você entrou.", "O login não deu certo.")
+        };
+        let _ = s.write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                page.len()
+            )
+            .as_bytes(),
+        );
+        if let Some(e) = q.get("error") {
+            let d = q.get("error_description").cloned().unwrap_or_default();
+            return Err(format!("o login foi recusado: {e} {d}").trim().to_string());
+        }
+        if !ok {
+            return Err("a resposta do login não confere (state diferente); tente de novo".into());
+        }
+        if !q.contains_key("code") {
+            return Err("o login voltou sem o código".into());
+        }
+        return Ok(q);
+    }
+}
 
 /// Faz o login: abre o navegador (com `open`) e espera a volta por ate 5 minutos.
 pub fn login(url: &str, open: &dyn Fn(&str)) -> Result<(), String> {
@@ -438,58 +508,7 @@ pub fn login(url: &str, open: &dyn Fn(&str)) -> Result<(), String> {
         auth.push_str(&format!("&scope={}", enc(s)));
     }
     open(&auth);
-    // espera o navegador voltar para o endereco local
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let code = loop {
-        if Instant::now() > deadline {
-            return Err("o login não terminou em 5 minutos; tente de novo".into());
-        }
-        let (mut s, _) = match listener.accept() {
-            Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(100));
-                continue;
-            }
-            Err(e) => return Err(e.to_string()),
-        };
-        let _ = s.set_nonblocking(false);
-        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-        let mut line = String::new();
-        let _ = BufReader::new(&s).read_line(&mut line);
-        let target = line.split_whitespace().nth(1).unwrap_or("");
-        let Some(q) = target.strip_prefix("/callback?") else {
-            let _ = s.write_all(
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
-            continue;
-        };
-        let q = query(q);
-        let ok = q.get("state") == Some(&state);
-        let page = if ok && q.contains_key("code") {
-            DONE_PAGE.to_string()
-        } else {
-            DONE_PAGE.replace("Pronto, você entrou.", "O login não deu certo.")
-        };
-        let _ = s.write_all(
-            format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                page.len()
-            )
-            .as_bytes(),
-        );
-        if let Some(e) = q.get("error") {
-            let d = q.get("error_description").cloned().unwrap_or_default();
-            return Err(format!("o login foi recusado: {e} {d}").trim().to_string());
-        }
-        if !ok {
-            return Err("a resposta do login não confere (state diferente); tente de novo".into());
-        }
-        match q.get("code") {
-            Some(c) => break c.clone(),
-            None => return Err("o login voltou sem o código".into()),
-        }
-    };
+    let code = wait_code(listener, &state)?;
     let mut form = vec![
         ("grant_type", "authorization_code".to_string()),
         ("code", code),

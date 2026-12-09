@@ -7,6 +7,8 @@ pub enum ProviderKind {
     #[default]
     OpenAiCompatible,
     AnthropicMessages,
+    /// Plano do ChatGPT (Plus ou Pro), com login em vez de chave.
+    ChatGptPlan,
 }
 
 impl ProviderKind {
@@ -14,6 +16,7 @@ impl ProviderKind {
         match self {
             ProviderKind::OpenAiCompatible => "API de chat (formato OpenAI)",
             ProviderKind::AnthropicMessages => "API de mensagens (Anthropic)",
+            ProviderKind::ChatGptPlan => "Plano do ChatGPT",
         }
     }
 }
@@ -318,6 +321,9 @@ pub struct State {
     pub plugins_off: Vec<String>,
     /// Baixar e instalar as versoes novas sozinho.
     pub auto_update: bool,
+    /// Ja viu o aviso de que as conversas usam o plano do ChatGPT.
+    #[serde(default)]
+    pub chatgpt_welcome_seen: bool,
 }
 
 fn one() -> f32 {
@@ -337,36 +343,18 @@ pub fn default_providers() -> Vec<Provider> {
         models: Vec::new(),
         enabled,
     };
-    vec![
-        p(
-            crate::engine::PROVIDER,
-            "Open-LLMs (neste PC)",
-            ProviderKind::OpenAiCompatible,
-            "",
-            true,
-        ),
-        p(
-            "openai",
-            "OpenAI",
-            ProviderKind::OpenAiCompatible,
-            "https://api.openai.com/v1",
-            false,
-        ),
-        p(
-            "anthropic",
-            "Anthropic",
-            ProviderKind::AnthropicMessages,
-            "https://api.anthropic.com/v1",
-            false,
-        ),
-        p(
-            "openrouter",
-            "OpenRouter",
-            ProviderKind::OpenAiCompatible,
-            "https://openrouter.ai/api/v1",
-            false,
-        ),
-    ]
+    let mut v = vec![p(
+        crate::engine::PROVIDER,
+        "Open-LLMs (neste PC)",
+        ProviderKind::OpenAiCompatible,
+        "",
+        true,
+    )];
+    // as contas que a pessoa pode conectar ficam desligadas ate ela conectar
+    for s in crate::accounts::SERVICES {
+        v.push(p(s.id, s.name, s.kind, s.base_url, false));
+    }
+    v
 }
 
 impl Default for State {
@@ -410,6 +398,7 @@ impl Default for State {
             skills_off: Vec::new(),
             plugins_off: Vec::new(),
             auto_update: true,
+            chatgpt_welcome_seen: false,
         }
     }
 }
@@ -461,6 +450,12 @@ impl State {
         // o motor do Open-LLMs sempre em primeiro
         if !s.providers.iter().any(|p| p.id == crate::engine::PROVIDER) {
             s.providers.insert(0, default_providers().remove(0));
+        }
+        // servicos novos de contas aparecem para quem ja usava o app
+        for d in default_providers().into_iter().skip(1) {
+            if !s.providers.iter().any(|p| p.id == d.id) {
+                s.providers.push(d);
+            }
         }
         if s.provider(&s.model_provider).is_none() {
             s.model_provider = crate::engine::PROVIDER.into();
