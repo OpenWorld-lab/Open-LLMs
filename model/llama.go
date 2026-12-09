@@ -35,7 +35,7 @@ type dlayer struct {
 	wq, wk, wv, wqkv  *gguf.Tensor
 	wo                *gguf.Tensor
 	wgate, wup, wdown *gguf.Tensor
-	kc, vc            []float32 // [ctx][kvDim]
+	kc, vc            []byte // [ctx][kvDim] em F16
 }
 
 // Decoder e o transformer "classico" (Llama, Qwen3, Phi-3/4):
@@ -130,8 +130,8 @@ func LoadDecoder(g *gguf.File, ctx, threads int) (*Decoder, error) {
 		L.bq = f32Tensor(g, p+"attn_q.bias")
 		L.bk = f32Tensor(g, p+"attn_k.bias")
 		L.bv = f32Tensor(g, p+"attn_v.bias")
-		L.kc = make([]float32, m.ctx*kvDim)
-		L.vc = make([]float32, m.ctx*kvDim)
+		L.kc = make([]byte, 2*m.ctx*kvDim)
+		L.vc = make([]byte, 2*m.ctx*kvDim)
 	}
 
 	// tabela de seno/cosseno do RoPE para todas as posicoes
@@ -235,8 +235,8 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 			}
 			m.rope(kh, pos)
 		}
-		copy(L.kc[pos*kvDim:], k)
-		copy(L.vc[pos*kvDim:], v)
+		putF16(L.kc[2*pos*kvDim:], k[:kvDim])
+		putF16(L.vc[2*pos*kvDim:], v[:kvDim])
 
 		nPos := pos + 1
 		att := m.att
@@ -247,12 +247,7 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 				sc := m.scores[hh*m.ctx : hh*m.ctx+nPos]
 				maxv := float32(math.Inf(-1))
 				for t := 0; t < nPos; t++ {
-					kr := L.kc[t*kvDim+off : t*kvDim+off+hd]
-					var s float32
-					for i, qv := range qh {
-						s += qv * kr[i]
-					}
-					s *= scale
+					s := dotF16(L.kc[2*(t*kvDim+off):2*(t*kvDim+off+hd)], qh) * scale
 					sc[t] = s
 					if s > maxv {
 						maxv = s
@@ -271,10 +266,7 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 				inv := 1 / sum
 				for t := 0; t < nPos; t++ {
 					w := sc[t] * inv
-					vr := L.vc[t*kvDim+off : t*kvDim+off+hd]
-					for i := range out {
-						out[i] += w * vr[i]
-					}
+					axpyF16(out, w, L.vc[2*(t*kvDim+off):2*(t*kvDim+off+hd)])
 				}
 			}
 		})

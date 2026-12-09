@@ -45,6 +45,7 @@ type format struct {
 	topP     float64
 	user     func(msg string, first, thinking bool) string
 	afterEnd string // texto depois do fim da resposta (antes da proxima vez)
+	gen      string // texto que abre a resposta nova (nao entra nas antigas)
 }
 
 var formats = map[string]format{
@@ -90,7 +91,8 @@ var formats = map[string]format{
 			return p + "<|im_start|>user\n" + msg + "<|im_end|>\n<|im_start|>assistant\n"
 		}},
 	// DeepSeek-R1 Distill (Qwen2 por dentro): sempre pensa antes de responder
-	"deepseek-r1": {endTurn: "<｜end▁of▁sentence｜>", temp: 0.6, topK: 40, topP: 0.95,
+	// (o modelo oficial abre a resposta ja dentro do <think>)
+	"deepseek-r1": {endTurn: "<｜end▁of▁sentence｜>", temp: 0.6, topK: 40, topP: 0.95, gen: "<think>\n",
 		user: func(msg string, first, thinking bool) string {
 			return "<｜User｜>" + msg + "<｜Assistant｜>"
 		}},
@@ -151,6 +153,9 @@ func (s *Session) Close() { s.g.Close() }
 func (s *Session) Pos() int { return s.m.Pos() }
 func (s *Session) Ctx() int { return s.m.Ctx() }
 
+// ThinkOpen diz se a resposta comeca ja dentro do raciocinio (sem o <think>).
+func (s *Session) ThinkOpen() bool { return strings.Contains(formats[s.arch].gen, "<think>") }
+
 // Reset apaga a conversa.
 func (s *Session) Reset() { s.m.Reset(); s.first = true }
 
@@ -196,12 +201,12 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 	if !s.first {
 		prompt = f.afterEnd
 	}
-	prompt += f.user(line, s.first, s.Thinking)
+	prompt += f.user(line, s.first, s.Thinking) + f.gen
 	ids := s.tk.Encode(prompt, s.first, true)
 	if s.m.Pos()+len(ids)+64 >= s.m.Ctx() {
 		// sem espaco: comeca de novo so com esta mensagem
 		s.m.Reset()
-		ids = s.tk.Encode(f.user(line, true, s.Thinking), true, true)
+		ids = s.tk.Encode(f.user(line, true, s.Thinking)+f.gen, true, true)
 	}
 	s.first = false
 	var st Stats
@@ -220,8 +225,25 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 	st.PromptTokS = float64(len(ids)) / time.Since(t0).Seconds()
 	var pend []byte
 	t1 := time.Now()
+	// IAs que comecam pensando: se terminarem sem fechar o raciocinio, o
+	// motor fecha por elas para sair uma resposta
+	closeID, hasClose := s.tk.ID("</think>")
+	thinking := hasClose && s.ThinkOpen()
 	for s.m.Pos() < s.m.Ctx()-1 {
 		id := s.samp.Sample(logits)
+		if id == closeID {
+			thinking = false
+		}
+		if s.stop[id] && thinking && ctx.Err() == nil {
+			thinking = false
+			out("\n</think>\n\n")
+			for _, cid := range s.tk.Encode("\n</think>\n\n", false, true) {
+				if logits, err = s.m.Forward(cid, true); err != nil {
+					return st, err
+				}
+			}
+			continue
+		}
 		if s.stop[id] || ctx.Err() != nil {
 			break
 		}

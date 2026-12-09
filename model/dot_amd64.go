@@ -32,6 +32,9 @@ func dotQ6KRowAVX2(row *byte, xq *q8, xd2, xdh *float32, nb int) float32
 //go:noescape
 func dotF16AVX2(row *byte, x *float32, n int) float32
 
+//go:noescape
+func axpyF16AVX2(out *float32, row *byte, w float32, n int)
+
 var hasAVX2 = cpu.X86.HasAVX2 && cpu.X86.HasFMA
 
 func init() {
@@ -70,6 +73,16 @@ func init() {
 			s += f16(row[2*i:]) * x[i]
 		}
 		return s
+	}
+	axpyF16 = func(out []float32, w float32, row []byte) {
+		n := len(out) &^ 7
+		if n > 0 {
+			_ = row[2*n-1]
+			axpyF16AVX2(&out[0], &row[0], w, n)
+		}
+		for i := n; i < len(out); i++ {
+			out[i] += w * f16(row[2*i:])
+		}
 	}
 	rowQ5K = func(row []byte, xq []q8, a *aux) float32 {
 		nb := len(row) / 176

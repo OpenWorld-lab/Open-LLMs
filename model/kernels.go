@@ -386,3 +386,60 @@ func (p *Pool) Matvec(w *gguf.Tensor, x []float32, xq []q8, out []float32) {
 		})
 	}
 }
+
+// ---------- cache da conversa em F16 ----------
+// O cache KV guarda cada numero em 2 bytes (F16), como o llama.cpp: metade
+// da RAM do F32, entao cabe o dobro de contexto.
+
+// floatToHalf(f float32) uint16 { converte para F16 arredondando para o par mais proximo.
+func floatToHalf(f float32) uint16 {
+	b := math.Float32bits(f)
+	sign := uint16(b>>16) & 0x8000
+	exp := int32(b>>23) & 0xff
+	man := b & 0x7fffff
+	if exp == 0xff { // inf ou nan
+		if man != 0 {
+			return sign | 0x7e00
+		}
+		return sign | 0x7c00
+	}
+	e := exp - 127 + 15
+	if e >= 0x1f {
+		return sign | 0x7c00
+	}
+	if e <= 0 { // subnormal ou zero
+		if e < -10 {
+			return sign
+		}
+		man |= 0x800000
+		shift := uint32(14 - e)
+		half := uint32(1) << (shift - 1)
+		r := man >> shift
+		rem := man & (1<<shift - 1)
+		if rem > half || (rem == half && r&1 == 1) {
+			r++
+		}
+		return sign | uint16(r)
+	}
+	r := uint32(e)<<10 | man>>13
+	rem := man & 0x1fff
+	if rem > 0x1000 || (rem == 0x1000 && r&1 == 1) {
+		r++ // pode subir o expoente, o que esta certo
+	}
+	return sign | uint16(r)
+}
+
+// putF16 grava src em dst (2 bytes por numero).
+func putF16(dst []byte, src []float32) {
+	_ = dst[2*len(src)-1]
+	for i, v := range src {
+		binary.LittleEndian.PutUint16(dst[2*i:], floatToHalf(v))
+	}
+}
+
+// axpyF16 faz out += w * row, com row em F16 (SIMD no init).
+var axpyF16 = func(out []float32, w float32, row []byte) {
+	for i := range out {
+		out[i] += w * f16(row[2*i:])
+	}
+}

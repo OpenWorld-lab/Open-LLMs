@@ -24,7 +24,7 @@ type layer struct {
 	inpGate, proj *gguf.Tensor
 	postNorm      []float32
 	// cache de K e V: [slots][nKV*headDim]
-	kc, vc [][]float32
+	kc, vc [][]byte // por posicao, F16
 	slots  int
 }
 
@@ -180,13 +180,13 @@ func Load(g *gguf.File, ctx, threads int) (*Gemma4, error) {
 			maxQ = max(maxQ, m.nHead*L.headDim)
 			continue
 		}
-		L.kc = make([][]float32, L.slots)
-		L.vc = make([][]float32, L.slots)
-		backK := make([]float32, L.slots*kvDim)
-		backV := make([]float32, L.slots*kvDim)
+		L.kc = make([][]byte, L.slots)
+		L.vc = make([][]byte, L.slots)
+		backK := make([]byte, 2*L.slots*kvDim)
+		backV := make([]byte, 2*L.slots*kvDim)
 		for s := 0; s < L.slots; s++ {
-			L.kc[s] = backK[s*kvDim : (s+1)*kvDim]
-			L.vc[s] = backV[s*kvDim : (s+1)*kvDim]
+			L.kc[s] = backK[2*s*kvDim : 2*(s+1)*kvDim]
+			L.vc[s] = backV[2*s*kvDim : 2*(s+1)*kvDim]
 		}
 		maxQ = max(maxQ, m.nHead*L.headDim)
 		maxKV = max(maxKV, kvDim)
@@ -316,8 +316,8 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 		}
 		if L.hasKV {
 			slot := pos % L.slots
-			copy(L.kc[slot], k)
-			copy(L.vc[slot], v)
+			putF16(L.kc[slot], k[:kvDim])
+			putF16(L.vc[slot], v[:kvDim])
 		}
 
 		// atencao (escala 1.0: q e k ja normalizados)
@@ -335,11 +335,7 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 				sc := m.scores[hh*m.ctx : hh*m.ctx+nPos]
 				maxv := float32(math.Inf(-1))
 				for t := 0; t < nPos; t++ {
-					kr := L.kc[(first+t)%L.slots][kvh*hd : (kvh+1)*hd]
-					var s float32
-					for i, qv := range qh {
-						s += qv * kr[i]
-					}
+					s := dotF16(L.kc[(first+t)%L.slots][2*kvh*hd:2*(kvh+1)*hd], qh)
 					sc[t] = s
 					if s > maxv {
 						maxv = s
@@ -357,10 +353,7 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 				}
 				for t := 0; t < nPos; t++ {
 					w := sc[t] / sum
-					vr := L.vc[(first+t)%L.slots][kvh*hd : (kvh+1)*hd]
-					for i := range out {
-						out[i] += w * vr[i]
-					}
+					axpyF16(out, w, L.vc[(first+t)%L.slots][2*kvh*hd:2*(kvh+1)*hd])
 				}
 			}
 		})

@@ -135,3 +135,47 @@ func TestDotF16(t *testing.T) {
 		t.Errorf("f16: got %v want %v", got, want)
 	}
 }
+
+func TestCacheF16(t *testing.T) {
+	// F16 ida e volta: todo F16 finito volta igual
+	for h := 0; h < 1<<16; h++ {
+		if (h>>10)&0x1f == 0x1f {
+			continue
+		}
+		if got := floatToHalf(halfToFloat(uint16(h))); got != uint16(h) && h != 0x8000 {
+			t.Fatalf("%04x virou %04x", h, got)
+		}
+	}
+	for _, n := range []int{1, 7, 8, 64, 100, 128, 256} {
+		x := make([]float32, n)
+		for i := range x {
+			x[i] = float32(math.Sin(float64(i)*0.7)) * 3
+		}
+		row := make([]byte, 2*n)
+		putF16(row, x)
+		for i := range x {
+			if d := math.Abs(float64(f16(row[2*i:]) - x[i])); d > 0.002 {
+				t.Fatalf("n=%d: putF16 errou %v", n, d)
+			}
+		}
+		out := make([]float32, n)
+		want := make([]float32, n)
+		for i := range out {
+			out[i] = float32(i) * 0.1
+			want[i] = out[i] + 0.37*f16(row[2*i:])
+		}
+		axpyF16(out, 0.37, row)
+		for i := range out {
+			if math.Abs(float64(out[i]-want[i])) > 1e-5 {
+				t.Fatalf("n=%d: axpyF16[%d] = %v, queria %v", n, i, out[i], want[i])
+			}
+		}
+		var dw float32
+		for i := range x {
+			dw += f16(row[2*i:]) * x[i]
+		}
+		if d := math.Abs(float64(dotF16(row, x) - dw)); d > 1e-3*math.Abs(float64(dw))+1e-4 {
+			t.Fatalf("n=%d: dotF16 %v, queria %v", n, dotF16(row, x), dw)
+		}
+	}
+}

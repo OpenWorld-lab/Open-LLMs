@@ -49,7 +49,7 @@ O **Ctrl+K** abre a lista de comandos:
 
 ### Conversas longas
 
-O tamanho da memória da conversa (o contexto) é calculado para cada IA e para a RAM do seu PC: quanto mais RAM sobra depois de carregar a IA, maior o contexto, até 32 mil tokens. Num PC de 16 GB, o Qwen3 4B conversa com 32 mil tokens no llama.cpp e 16 mil no motor próprio; com pouca RAM, fica em 4 mil. O painel da direita mostra quanto já foi usado.
+O tamanho da memória da conversa (o contexto) é calculado para cada IA e para a RAM do seu PC: quanto mais RAM sobra depois de carregar a IA, maior o contexto, até 32 mil tokens. Num PC de 16 GB, o Qwen3 4B conversa com 32 mil tokens tanto no llama.cpp quanto no motor próprio; com pouca RAM, fica em 4 mil. O painel da direita mostra quanto já foi usado.
 
 Quando a conversa enche, as mensagens mais antigas saem da memória da IA e as mais recentes continuam; o histórico salvo continua com tudo.
 

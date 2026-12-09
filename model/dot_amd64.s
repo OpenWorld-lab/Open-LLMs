@@ -703,3 +703,28 @@ f16done:
 	VZEROUPPER
 	MOVSS X0, ret+24(FP)
 	RET
+
+// func axpyF16AVX2(out *float32, row *byte, w float32, n int)  (n multiplo de 8)
+// out[i] += w * float(row[i])
+TEXT ·axpyF16AVX2(SB), NOSPLIT, $0-32
+	MOVQ out+0(FP), DI
+	MOVQ row+8(FP), SI
+	VBROADCASTSS w+16(FP), Y2
+	MOVQ n+24(FP), CX
+	SHRQ $3, CX
+	TESTQ CX, CX
+	JZ axdone
+
+axloop:
+	VCVTPH2PS (SI), Y1
+	VMOVUPS (DI), Y0
+	VFMADD231PS Y2, Y1, Y0
+	VMOVUPS Y0, (DI)
+	ADDQ $16, SI
+	ADDQ $32, DI
+	DECQ CX
+	JNZ axloop
+
+axdone:
+	VZEROUPPER
+	RET

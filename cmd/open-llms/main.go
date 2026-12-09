@@ -134,7 +134,7 @@ func main() {
 		var err error
 		if args[0] == "motor" {
 			if err = app.R.InstallModel(m, ui.ProgressBar("modelo")); err == nil {
-				err = chat.Run(app.R.ModelPath(m), chat.Options{Ctx: runner.ContextSize(app.R.ModelPath(m), app.Info.RAMGB, 4), Accent: ui.Accent, Dim: ui.Dim})
+				err = chat.Run(app.R.ModelPath(m), chat.Options{Ctx: runner.ContextSize(app.R.ModelPath(m), app.Info.RAMGB, 2), Accent: ui.Accent, Dim: ui.Dim})
 			}
 		} else {
 			if err = app.R.InstallEngine(ui.ProgressBar("motor ")); err == nil {

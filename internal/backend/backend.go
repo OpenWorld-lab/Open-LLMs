@@ -197,9 +197,9 @@ type Motor struct {
 }
 
 // OpenMotor abre o modelo no motor proprio, com o maior contexto que cabe
-// na RAM (o cache do motor e em F32: 4 bytes por valor).
+// na RAM (o cache do motor e em F16, como o do llama.cpp: 2 bytes por valor).
 func OpenMotor(path string, ramGB float64) (*Motor, error) {
-	s, err := chat.Open(path, runner.ContextSize(path, ramGB, 4), 0)
+	s, err := chat.Open(path, runner.ContextSize(path, ramGB, 2), 0)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +229,9 @@ func (m *Motor) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 			return Stats{}, err
 		}
 	}
-	st, err := m.s.Send(ctx, last, func(t string) { d(t, false) })
+	sp := &thinkSplit{d: d, think: m.s.ThinkOpen()}
+	st, err := m.s.Send(ctx, last, sp.feed)
+	sp.flush()
 	m.seen = len(hist) + 1
 	return Stats{TokS: st.GenTokS, Tokens: st.Tokens, Ctx: m.s.Pos()}, err
 }
@@ -287,4 +289,67 @@ func Trim(hist []Msg, ctxMax int) []Msg {
 		hist = hist[1:] // comeca sempre por uma pergunta
 	}
 	return hist
+}
+
+// thinkSplit separa o raciocinio (<think>...</think>) da resposta no texto
+// que sai do motor, como o llama.cpp faz. Serve para qualquer IA que pense
+// assim; as que nao pensam passam direto.
+type thinkSplit struct {
+	d       Delta
+	think   bool   // dentro do raciocinio
+	started bool   // ja saiu texto da resposta
+	buf     string // pedaco que pode ser o comeco de uma tag
+}
+
+func (t *thinkSplit) feed(s string) {
+	t.buf += s
+	for t.buf != "" {
+		if t.think {
+			if i := strings.Index(t.buf, "</think>"); i >= 0 {
+				t.emit(t.buf[:i], true)
+				t.buf, t.think = t.buf[i+len("</think>"):], false
+				continue
+			}
+			n := len(t.buf) - partialTag(t.buf, "</think>")
+			t.emit(t.buf[:n], true)
+			t.buf = t.buf[n:]
+			return
+		}
+		if !t.started {
+			t.buf = strings.TrimLeft(t.buf, " \n\r\t")
+			if strings.HasPrefix(t.buf, "<think>") {
+				t.buf, t.think = t.buf[len("<think>"):], true
+				continue
+			}
+			if t.buf == "" || strings.HasPrefix("<think>", t.buf) {
+				return // ainda pode virar <think>
+			}
+			t.started = true
+		}
+		t.emit(t.buf, false)
+		t.buf = ""
+	}
+}
+
+func (t *thinkSplit) flush() {
+	if t.buf != "" {
+		t.emit(t.buf, t.think)
+		t.buf = ""
+	}
+}
+
+func (t *thinkSplit) emit(s string, think bool) {
+	if s != "" {
+		t.d(s, think)
+	}
+}
+
+// partialTag diz quantos bytes do fim de s podem ser o comeco de tag.
+func partialTag(s, tag string) int {
+	for n := len(tag) - 1; n > 0; n-- {
+		if n <= len(s) && strings.HasSuffix(s, tag[:n]) {
+			return n
+		}
+	}
+	return 0
 }

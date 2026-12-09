@@ -1,0 +1,37 @@
+package backend
+
+import "testing"
+
+func TestThinkSplit(t *testing.T) {
+	cases := []struct {
+		open        bool
+		in          string
+		think, resp string
+	}{
+		{true, "Okay, the user said hi.\n</think>\n\nOlá! Tudo bem?", "Okay, the user said hi.\n", "Olá! Tudo bem?"},
+		{false, "<think>\nhmm</think>\n\nResposta", "\nhmm", "Resposta"},
+		{false, "Resposta direta sem pensar", "", "Resposta direta sem pensar"},
+		{false, "\n\n<thinking> não é tag", "", "<thinking> não é tag"},
+		{false, "a < b e </think> fica", "", "a < b e </think> fica"},
+		{true, "pensando até o fim", "pensando até o fim", ""},
+	}
+	for _, c := range cases {
+		for _, step := range []int{1, 2, 3, 100} {
+			var th, re string
+			sp := &thinkSplit{think: c.open, d: func(s string, think bool) {
+				if think {
+					th += s
+				} else {
+					re += s
+				}
+			}}
+			for i := 0; i < len(c.in); i += step {
+				sp.feed(c.in[i:min(i+step, len(c.in))])
+			}
+			sp.flush()
+			if th != c.think || re != c.resp {
+				t.Errorf("%q de %d em %d: pensou %q respondeu %q", c.in, step, step, th, re)
+			}
+		}
+	}
+}
