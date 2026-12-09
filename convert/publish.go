@@ -142,7 +142,7 @@ func CheckAccess(token string) (user string, err error) {
 	if member {
 		return who.Name, nil
 	}
-	return who.Name, fmt.Errorf("a conta %s nao faz parte da organizacao %s no Hugging Face; peca um convite a quem cuida dela", who.Name, HubOrg)
+	return who.Name, fmt.Errorf("publicar e so para a equipe do Open-LLMs (a conta %s nao e da %s); para usar a IA voce mesmo, rode o mesmo comando sem --publicar", who.Name, HubOrg)
 }
 
 // PublishOptions descreve o que vai para o Hugging Face.
