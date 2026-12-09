@@ -11,7 +11,7 @@ use std::sync::Mutex;
 pub const PROVIDER: &str = "huggingface";
 pub const ROUTER: &str = "https://router.huggingface.co/v1";
 /// O id publico do app Open-LLMs no Hugging Face (nao e segredo).
-const CLIENT_ID: &str = "";
+const CLIENT_ID: &str = "86e72894-0fc1-47c9-a2e8-160e705bc946";
 const SCOPE: &str = "openid profile inference-api";
 
 fn hub() -> String {
