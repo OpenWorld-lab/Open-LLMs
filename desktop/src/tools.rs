@@ -339,7 +339,15 @@ pub fn html_to_text(html: &str) -> (String, String) {
 pub fn open_external(target: &str) {
     #[cfg(windows)]
     {
-        let _ = Command::new("explorer").arg(target).spawn();
+        // enderecos da web vao pelo abridor de links do Windows: o explorer
+        // ignora sem avisar enderecos com ? e & (como os de login)
+        if target.starts_with("http://") || target.starts_with("https://") {
+            let _ = Command::new("rundll32")
+                .args(["url.dll,FileProtocolHandler", target])
+                .spawn();
+        } else {
+            let _ = Command::new("explorer").arg(target).spawn();
+        }
     }
     #[cfg(target_os = "macos")]
     {
