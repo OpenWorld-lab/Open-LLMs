@@ -1,0 +1,69 @@
+name: app-mac
+
+# O app de janela para Mac, a parte da publicacao principal: quando o GitHub
+# nao tem maquina Mac livre, a versao sai sem ele e nada fica vermelho.
+# Roda depois de cada versao publicada e tambem a mao (Actions > app-mac),
+# e acrescenta o app do Mac na versao (com o SHA256 no SHA256SUMS.txt).
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: "Versao (ex.: v0.6.17). Vazio = a ultima."
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-mac
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Escolher a versao
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT: ${{ github.event.inputs.versao }}
+        run: |
+          set -eu
+          tag="${INPUT:-}"
+          [ -n "$tag" ] || tag=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.v.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Testes e compilacao
+        working-directory: desktop
+        env:
+          OPEN_LLMS_VERSION: ${{ steps.v.outputs.tag }}
+        run: |
+          set -eu
+          cargo test --release
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          mkdir -p ../mac
+          cp target/aarch64-apple-darwin/release/open-llms-app ../mac/open-llms-app-darwin-arm64
+          cp target/x86_64-apple-darwin/release/open-llms-app ../mac/open-llms-app-darwin-amd64
+      - name: Acrescentar na versao
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -eu
+          cd mac
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS.txt
+          grep -v 'open-llms-app-darwin-' SHA256SUMS.txt > sums.new || true
+          shasum -a 256 open-llms-app-darwin-arm64 open-llms-app-darwin-amd64 >> sums.new
+          mv sums.new SHA256SUMS.txt
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber open-llms-app-darwin-arm64 open-llms-app-darwin-amd64 SHA256SUMS.txt

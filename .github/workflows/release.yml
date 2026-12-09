@@ -82,18 +82,14 @@ jobs:
   app:
     needs: build
     if: needs.build.outputs.skip != '1'
-    # o Mac e bonus: se o GitHub nao der maquina Mac, a versao sai sem ele
-    continue-on-error: ${{ matrix.optional }}
+    # o Mac sai pelo app-mac.yml, que acrescenta o app na versao ja publicada
     timeout-minutes: 40
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, asset: open-llms-app-windows-amd64.exe, bin: open-llms-app.exe, optional: false, test: true }
-          - { runner: macos-latest, target: aarch64-apple-darwin, asset: open-llms-app-darwin-arm64, bin: open-llms-app, optional: true, test: true }
-          # Mac com Intel: compilado no mesmo Mac (o GitHub nao tem mais maquina Intel)
-          - { runner: macos-latest, target: x86_64-apple-darwin, asset: open-llms-app-darwin-amd64, bin: open-llms-app, optional: true, test: false }
-          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, asset: open-llms-app-linux-amd64, bin: open-llms-app, optional: false, test: true }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, asset: open-llms-app-windows-amd64.exe, bin: open-llms-app.exe, test: true }
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, asset: open-llms-app-linux-amd64, bin: open-llms-app, test: true }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
@@ -121,8 +117,7 @@ jobs:
 
   publish:
     needs: [build, app]
-    # roda mesmo sem o Mac; Windows e Linux sao conferidos abaixo
-    if: always() && needs.build.result == 'success' && needs.build.outputs.skip != '1'
+    if: needs.build.outputs.skip != '1'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
