@@ -26,6 +26,7 @@ const (
 	preLlama3 = iota // numeros de ate 3 digitos
 	preQwen2         // um digito por vez
 	preGPT4o
+	preTekken // como o gpt-4o, mas sem 's 't... e um digito por vez (Mistral, Nemotron)
 )
 
 func isNL(r rune) bool { return r == '\r' || r == '\n' }
@@ -65,14 +66,18 @@ func pretokenize(text string, mode int) []string {
 	n := len(r)
 	var out []string
 	maxDigits := 3
-	if mode == preQwen2 {
+	if mode == preQwen2 || mode == preTekken {
 		maxDigits = 1
+	}
+	contr := contraction
+	if mode == preTekken {
+		contr = func([]rune, int) int { return 0 }
 	}
 	prefixOK := func(c rune) bool { return !isNL(c) && !isL(c) && !isN(c) }
 	for i := 0; i < n; {
 		end := func() int {
 			c := r[i]
-			if mode != preGPT4o {
+			if mode != preGPT4o && mode != preTekken {
 				if k := contraction(r, i); k > 0 {
 					return i + k
 				}
@@ -121,7 +126,7 @@ func pretokenize(text string, mode int) []string {
 							e++
 						}
 					}
-					return e + contraction(r, e)
+					return e + contr(r, e)
 				}
 				for _, second := range []bool{false, true} {
 					if prefixOK(c) {
@@ -151,7 +156,7 @@ func pretokenize(text string, mode int) []string {
 				for j < n && isP(r[j]) {
 					j++
 				}
-				for j < n && (isNL(r[j]) || (mode == preGPT4o && r[j] == '/')) {
+				for j < n && (isNL(r[j]) || (mode >= preGPT4o && r[j] == '/')) {
 					j++
 				}
 				return j

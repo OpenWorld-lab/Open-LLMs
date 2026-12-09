@@ -10,7 +10,7 @@
 O Open-LLMs baixa modelos de IA e roda no seu computador. Quatro pontos fazem a diferença:
 
 - **Feito para CPU.** Ele vê quanta RAM o seu PC tem e mostra, para cada IA, se ela cabe ou não.
-- **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Roda 12 das 13 IAs da lista: todos os Gemma 4 (12B, E4B e E2B), Qwen3, Llama e Phi-4. Só o Gemma 4 12B Q3 ainda usa o [llama.cpp](https://github.com/ggml-org/llama.cpp), até o nosso motor ler a compressão Q3_K.
+- **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Roda 14 das 15 IAs da lista: todos os Gemma 4 (12B, E4B e E2B), Qwen3, Llama, Phi-4 e os Nemotron da NVIDIA (incluindo a arquitetura híbrida Mamba + atenção do Nemotron 3 Nano). Só o Gemma 4 12B Q3 ainda usa o [llama.cpp](https://github.com/ggml-org/llama.cpp), até o nosso motor ler a compressão Q3_K.
 - **Conversor próprio.** Pega um modelo original do Hugging Face e converte para o Open-LLMs, sem ferramenta de fora. Assim dá para usar IAs que não estão na lista.
 - **Sempre atualizado.** Você instala uma vez. Cada mudança no código vira uma versão nova, e o app se atualiza sozinho ao abrir.
 
@@ -149,8 +149,9 @@ Tudo fica em `~/.open-llms`. Para usar outra pasta, defina a variável `OPEN_LLM
 | Qwen3 (Alibaba) | 8B, 4B, 1.7B, 0.6B | [Open-Qwen3](https://github.com/OpenWorld-lab/Open-Qwen3) |
 | Llama (Meta) | 3.1 8B, 3.2 3B, 3.2 1B | [Open-Llama](https://github.com/OpenWorld-lab/Open-Llama) |
 | Phi-4 (Microsoft) | mini, mini Q6 | [Open-Phi4](https://github.com/OpenWorld-lab/Open-Phi4) |
+| Nemotron (NVIDIA) | 3.5 Bolt E4B, 3 Nano 4B | arquivos oficiais da [NVIDIA](https://huggingface.co/nvidia) |
 
-Cada família também tem o próprio repositório, com um script de uma linha para quem quer só aquela IA.
+As famílias da Google, Alibaba, Meta e Microsoft também têm o próprio repositório, com um script de uma linha para quem quer só aquela IA. Os Nemotron baixam direto dos arquivos oficiais da NVIDIA.
 
 ## Converter outras IAs
 
@@ -163,7 +164,7 @@ open-llms converter Qwen/Qwen2.5-1.5B-Instruct
 Ele confere se a arquitetura é suportada antes de baixar, baixa, converte e apaga os originais. A IA aparece no seletor (Ctrl+P) no grupo **Suas IAs** e roda tanto no llama.cpp quanto no motor próprio.
 
 - **Compressão:** `q4_0` (padrão, mais leve e rápida), `q8_0` (mais fiel) ou `f16`. Exemplo: `open-llms converter Qwen/Qwen3-1.7B q8_0`.
-- **Arquiteturas:** Qwen3, Qwen2 e Qwen2.5 (incluindo os DeepSeek-R1 Distill feitos sobre o Qwen) e Llama 3.x.
+- **Arquiteturas:** Qwen3, Qwen2 e Qwen2.5 (incluindo os DeepSeek-R1 Distill feitos sobre o Qwen), Llama 3.x e Nemotron-H da NVIDIA (como o `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`).
 - **Pasta local:** também aceita uma pasta com `config.json`, `tokenizer.json` e os `.safetensors`. Serve para modelos que pedem login no Hugging Face: baixe pelo navegador e converta a pasta.
 
 ### IAs da Comunidade
@@ -184,7 +185,7 @@ Converte, sobe para `Openworld-lab/<modelo>-GGUF` (com a licença e os créditos
 
 </details>
 
-O resultado sai igual, byte por byte, ao das ferramentas do llama.cpp. Foi conferido em Qwen3 0.6B, Llama 3.2 1B e DeepSeek-R1 Distill 1.5B, nas compressões Q8_0 e Q4_0.
+O resultado sai igual, byte por byte, ao das ferramentas do llama.cpp. Foi conferido em Qwen3 0.6B, Llama 3.2 1B e DeepSeek-R1 Distill 1.5B, nas compressões Q8_0 e Q4_0. No Nemotron 3 Nano 4B, as 263 peças saem com os mesmos nomes e formas do arquivo oficial da NVIDIA, e o llama.cpp e o motor próprio respondem igual com o arquivo convertido.
 
 ## O motor próprio
 
@@ -197,6 +198,8 @@ Roda estas IAs, só na CPU:
 | Llama 3.1 e 3.2 (todas) | GQA, RoPE do Llama 3 | Q4_K, Q6_K |
 | Phi-4 mini (as duas) | QKV juntos, RoPE parcial e longo | Q4_K, Q5_K, Q6_K |
 | Qwen2 e Qwen2.5, DeepSeek-R1 Distill (convertidas) | GQA, bias em Q, K e V | Q4_0, Q8_0, F16 |
+| Nemotron 3 Nano (NVIDIA) | híbrida: Mamba2 (memória de estado), atenção sem RoPE e MLP com ReLU² | Q4_K, Q5_0, Q6_K, Q8_0 |
+| Nemotron 3.5 Bolt E4B (NVIDIA) | a mesma do Gemma 4 E4B | Q4_K, Q6_K, Q8_0, BF16 |
 
 Velocidade de geração num i5-13420H com 16 GB:
 
@@ -208,13 +211,15 @@ Velocidade de geração num i5-13420H com 16 GB:
 | Phi-4 mini (Q4_K_M) | 7,1 tokens/s | 6,6 tokens/s (93%) |
 | Llama 3.2 1B (Q4_K_M) | 23 tokens/s | 20 tokens/s (86%) |
 | Qwen3 0.6B (Q8_0) | 29 tokens/s | 26 tokens/s (89%) |
+| Nemotron 3 Nano 4B (Q4_K_M) | 7,1 tokens/s | 4,9 tokens/s (69%) |
 
 Com amostragem gulosa, as respostas saem iguais às do llama.cpp, token por token. Quando duas palavras estão praticamente empatadas, os dois podem escolher diferente, porque arredondam as contas de um jeito um pouco diferente. O tokenizador foi conferido com o do llama.cpp em textos com acento, emoji, código, números e japonês.
 
 O que já está pronto:
 
 - leitor e gravador de GGUF, e o conversor do Hugging Face;
-- tokenizadores do Gemma 4 e BPE por bytes (Llama 3, Qwen3 e Phi-4);
+- tokenizadores do Gemma 4 e BPE por bytes (Llama 3, Qwen3, Phi-4 e o corte de texto dos Nemotron);
+- Mamba2, a memória de estado das camadas híbridas do Nemotron-H;
 - atenção deslizante e global, GQA, RoPE normal, NEOX, parcial e longo;
 - kernels AVX2 em assembly para Q4_0, Q8_0, Q4_K, Q5_K, Q6_K e F16;
 - divisão de trabalho entre núcleos rápidos e lentos.
@@ -225,6 +230,7 @@ O que falta:
 - MTP (adivinhar vários tokens de uma vez);
 - kernels NEON para ARM;
 - a compressão Q3_K;
+- os Nemotron-H com especialistas (como o Nemotron 3 Nano 30B-A3B);
 - no conversor: Mistral e Gemma (usam outro tokenizador) e as compressões K (Q4_K_M e outras).
 
 Por que a geração não passa muito disso: na CPU, a cada token o PC lê o modelo inteiro da RAM, então a velocidade da memória é o teto. Para passar dele, é preciso ler menos bytes por token, e esse é o próximo passo.

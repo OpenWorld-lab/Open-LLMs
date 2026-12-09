@@ -35,3 +35,34 @@ func TestThinkSplit(t *testing.T) {
 		}
 	}
 }
+
+func TestRespostaDentroDoRaciocinio(t *testing.T) {
+	cases := []struct {
+		parts  []string // pedacos; os que comecam com "~" sao raciocinio
+		answer string
+	}{
+		{[]string{"~O nome e Davi.", "~ A cidade e Recife."}, "O nome e Davi. A cidade e Recife."},
+		{[]string{"~pensando", "Davi, Recife"}, "Davi, Recife"},
+		{[]string{"Resposta direta"}, "Resposta direta"},
+		{[]string{"~ \n "}, ""},
+	}
+	for _, c := range cases {
+		var re string
+		g := &answerGuard{d: func(s string, think bool) {
+			if !think {
+				re += s
+			}
+		}}
+		for _, p := range c.parts {
+			if len(p) > 0 && p[0] == '~' {
+				g.feed(p[1:], true)
+			} else {
+				g.feed(p, false)
+			}
+		}
+		g.finish()
+		if re != c.answer {
+			t.Errorf("%q: respondeu %q, esperado %q", c.parts, re, c.answer)
+		}
+	}
+}

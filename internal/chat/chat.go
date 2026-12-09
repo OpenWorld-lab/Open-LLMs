@@ -96,6 +96,19 @@ var formats = map[string]format{
 		user: func(msg string, first, thinking bool) string {
 			return "<｜User｜>" + msg + "<｜Assistant｜>"
 		}},
+	// Nemotron-H (NVIDIA): pensa dentro de <think>; sem pensar, abre um vazio
+	"nemotron_h": {endTurn: "<|im_end|>", temp: 0.6, topK: 20, topP: 0.95, afterEnd: "\n",
+		user: func(msg string, first, thinking bool) string {
+			p := ""
+			if first { // o modelo oficial sempre abre com uma instrucao de sistema (vazia)
+				p = "<|im_start|>system\n<|im_end|>\n"
+			}
+			p += "<|im_start|>user\n" + msg + "<|im_end|>\n<|im_start|>assistant\n"
+			if thinking {
+				return p + "<think>\n"
+			}
+			return p + "<think></think>"
+		}},
 	"phi3": {endTurn: "<|end|>", stops: []string{"<|endoftext|>"}, temp: 0.7, topK: 40, topP: 0.9,
 		user: func(msg string, first, thinking bool) string {
 			return "<|user|>" + msg + "<|end|><|assistant|>"
@@ -154,7 +167,9 @@ func (s *Session) Pos() int { return s.m.Pos() }
 func (s *Session) Ctx() int { return s.m.Ctx() }
 
 // ThinkOpen diz se a resposta comeca ja dentro do raciocinio (sem o <think>).
-func (s *Session) ThinkOpen() bool { return strings.Contains(formats[s.arch].gen, "<think>") }
+func (s *Session) ThinkOpen() bool {
+	return strings.Contains(formats[s.arch].gen, "<think>") || (s.arch == "nemotron_h" && s.Thinking)
+}
 
 // Reset apaga a conversa.
 func (s *Session) Reset() { s.m.Reset(); s.first = true }

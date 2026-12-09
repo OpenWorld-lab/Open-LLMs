@@ -16,7 +16,7 @@ const LocalDir = "convertidas"
 const LocalFamily = "Suas IAs"
 
 // arquiteturas que o motor proprio roda
-var motorArchs = map[string]bool{"gemma4": true, "llama": true, "qwen2": true, "qwen3": true, "phi3": true}
+var motorArchs = map[string]bool{"gemma4": true, "llama": true, "qwen2": true, "qwen3": true, "phi3": true, "nemotron_h": true}
 
 // LoadLocal acrescenta a Models as IAs convertidas que estao em modelDir/convertidas.
 func LoadLocal(modelDir string) {

@@ -36,6 +36,9 @@ var Models = []Model{
 
 	{ID: "phi4-mini", Family: "Phi-4", Label: "Phi-4 mini", Repo: "unsloth/Phi-4-mini-instruct-GGUF", File: "Phi-4-mini-instruct-Q4_K_M.gguf", SizeGB: 2.49, Strong: "Forte em raciocínio, matemática e código para o tamanho.", OwnMotor: true, Home: "Open-Phi4"},
 	{ID: "phi4-mini-q6", Family: "Phi-4", Label: "Phi-4 mini (Q6, mais fiel)", Repo: "unsloth/Phi-4-mini-instruct-GGUF", File: "Phi-4-mini-instruct-Q6_K.gguf", SizeGB: 3.16, Strong: "Quase a qualidade original do Phi-4 mini.", OwnMotor: true, Home: "Open-Phi4"},
+
+	{ID: "nemotron3.5-bolt-e4b", Family: "Nemotron", Label: "Nemotron 3.5 Bolt E4B", Repo: "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB", File: "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf", SizeGB: 6.18, Strong: "A mais nova da NVIDIA (feita sobre o Gemma 4): esperta e rápida para o tamanho.", OwnMotor: true},
+	{ID: "nemotron3-nano-4b", Family: "Nemotron", Label: "Nemotron 3 Nano 4B", Repo: "nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF", File: "NVIDIA-Nemotron3-Nano-4B-Q4_K_M.gguf", SizeGB: 2.84, Strong: "Da NVIDIA: híbrida Mamba + atenção, pensa antes de responder e aguenta conversa longa.", OwnMotor: true},
 }
 
 func ByID(id string) (Model, bool) {

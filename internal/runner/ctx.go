@@ -33,7 +33,7 @@ func ContextSize(path string, ramGB float64, bytesPerVal int) int {
 	nLayer := int(g.Int(k("block_count"), 0))
 	nHead := int(g.Int(k("attention.head_count"), 0))
 	nKV := int(g.Int(k("attention.head_count_kv"), 0))
-	if nKV <= 0 { // pode ser uma lista por camada; o maximo e o numero de cabecas
+	if nKV <= 0 { // pode ser uma lista por camada (veja abaixo)
 		nKV = nHead
 	}
 	hd := int(g.Int(k("attention.key_length"), 0))
@@ -44,7 +44,19 @@ func ContextSize(path string, ramGB float64, bytesPerVal int) int {
 	if nLayer <= 0 || nKV <= 0 || hd <= 0 {
 		return MinCtx
 	}
-	perTok := float64(2 * nLayer * nKV * hd * bytesPerVal)
+	// quantas cabecas guardam memoria por token, somando todas as camadas;
+	// nos hibridos (Nemotron-H) a lista por camada tem 0 nas camadas Mamba
+	kvAll := nLayer * nKV
+	if per := g.Ints(k("attention.head_count_kv")); len(per) == nLayer {
+		kvAll = 0
+		for _, v := range per {
+			kvAll += int(v)
+		}
+		if kvAll == 0 {
+			kvAll = nLayer * nKV
+		}
+	}
+	perTok := float64(2 * kvAll * hd * bytesPerVal)
 	budget := (ramGB*(1<<30) - float64(st.Size()) - 3.5*(1<<30)) / 2
 	for _, c := range ctxSizes {
 		if trained > 0 && c > trained {

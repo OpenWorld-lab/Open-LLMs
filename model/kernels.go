@@ -118,6 +118,49 @@ func dotQ4_0Go(row []byte, xq []q8) float32 {
 	return sum
 }
 
+// Q5_0: blocos de 32 com escala F16, 4 bytes com o 5o bit e 16 bytes de 4 bits.
+func q5_0(blk []byte, j int) (int32, int32) {
+	qh := binary.LittleEndian.Uint32(blk[2:6])
+	v := blk[6+j]
+	lo := int32(v&15) | int32((qh>>uint(j))<<4&0x10)
+	hi := int32(v>>4) | int32((qh>>uint(j+12))&0x10)
+	return lo - 16, hi - 16
+}
+
+func dotQ5_0(row []byte, xq []q8) float32 {
+	var sum float32
+	for b := range xq {
+		blk := row[b*22 : b*22+22]
+		y := &xq[b].qs
+		var s int32
+		for j := 0; j < 16; j++ {
+			lo, hi := q5_0(blk, j)
+			s += lo*int32(y[j]) + hi*int32(y[j+16])
+		}
+		sum += f16(blk) * xq[b].d * float32(s)
+	}
+	return sum
+}
+
+// fastQ8 troca um tensor Q5_0 por Q8_0 com os mesmos numeros (sem perda):
+// o Q8_0 tem o caminho rapido (AVX2), ao custo de 50% mais RAM nesse tensor.
+func fastQ8(t *gguf.Tensor) *gguf.Tensor {
+	if t == nil || t.Type != gguf.TypeQ5_0 {
+		return t
+	}
+	nb := int(t.NumElements() / 32)
+	data := make([]byte, nb*34)
+	for b := 0; b < nb; b++ {
+		src, dst := t.Data[b*22:], data[b*34:]
+		dst[0], dst[1] = src[0], src[1] // a mesma escala F16
+		for j := 0; j < 16; j++ {
+			lo, hi := q5_0(src, j)
+			dst[2+j], dst[2+j+16] = byte(int8(lo)), byte(int8(hi))
+		}
+	}
+	return &gguf.Tensor{Name: t.Name, Dims: t.Dims, Type: gguf.TypeQ8_0, Data: data}
+}
+
 func dotQ8_0Go(row []byte, xq []q8) float32 {
 	var sum float32
 	for b := range xq {
@@ -183,6 +226,16 @@ func dequantRow(t gguf.GGMLType, row []byte, out []float32) {
 				v := blk[2+j]
 				out[b*32+j] = float32(int32(v&15)-8) * d
 				out[b*32+j+16] = float32(int32(v>>4)-8) * d
+			}
+		}
+	case gguf.TypeQ5_0:
+		for b := 0; b < len(out)/32; b++ {
+			blk := row[b*22:]
+			d := f16(blk)
+			for j := 0; j < 16; j++ {
+				lo, hi := q5_0(blk, j)
+				out[b*32+j] = float32(lo) * d
+				out[b*32+j+16] = float32(hi) * d
 			}
 		}
 	case gguf.TypeQ8_0:
@@ -328,13 +381,15 @@ func (p *Pool) Matvec(w *gguf.Tensor, x []float32, xq []q8, out []float32) {
 	cols := w.Cols()
 	rows := w.Rows()
 	switch w.Type {
-	case gguf.TypeQ4_0, gguf.TypeQ8_0, gguf.TypeQ6_K, gguf.TypeQ4_K, gguf.TypeQ5_K:
+	case gguf.TypeQ4_0, gguf.TypeQ5_0, gguf.TypeQ8_0, gguf.TypeQ6_K, gguf.TypeQ4_K, gguf.TypeQ5_K:
 		xq = xq[:cols/32]
 		quantizeQ8(x, xq)
 		dot := dotQ4_0
 		switch w.Type {
 		case gguf.TypeQ8_0:
 			dot = dotQ8_0
+		case gguf.TypeQ5_0:
+			dot = dotQ5_0
 		case gguf.TypeQ6_K:
 			dot = dotQ6K
 		case gguf.TypeQ4_K:

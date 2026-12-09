@@ -23,6 +23,8 @@ func Open(g *gguf.File, ctx, threads int) (LM, error) {
 		return Load(g, ctx, threads)
 	case "llama", "qwen2", "qwen3", "phi3":
 		return LoadDecoder(g, ctx, threads)
+	case "nemotron_h":
+		return LoadNemotronH(g, ctx, threads)
 	default:
 		return nil, fmt.Errorf("arquitetura %q ainda nao suportada pelo motor", a)
 	}

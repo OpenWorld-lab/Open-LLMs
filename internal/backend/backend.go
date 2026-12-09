@@ -135,6 +135,9 @@ func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 		return Stats{}, fmt.Errorf("llama.cpp respondeu %s", resp.Status)
 	}
 	var st Stats
+	g := &answerGuard{d: d}
+	d = g.feed
+	stopped := false // a IA terminou sozinha (e nao por falta de espaco)
 	t0 := time.Time{}
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
@@ -153,6 +156,7 @@ func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 					Content   string `json:"content"`
 					Reasoning string `json:"reasoning_content"`
 				} `json:"delta"`
+				Finish string `json:"finish_reason"`
 			} `json:"choices"`
 			Timings *struct {
 				N      int     `json:"predicted_n"`
@@ -169,6 +173,9 @@ func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 			st.Ctx = ch.Timings.Cache + ch.Timings.Prompt + ch.Timings.N
 		}
 		for _, c := range ch.Choices {
+			if c.Finish == "stop" {
+				stopped = true
+			}
 			if c.Delta.Reasoning == "" && c.Delta.Content == "" {
 				continue
 			}
@@ -186,7 +193,35 @@ func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 	if ctx.Err() != nil {
 		return st, nil
 	}
+	if sc.Err() == nil && stopped {
+		g.finish()
+	}
 	return st, sc.Err()
+}
+
+// answerGuard cuida do caso em que a IA responde dentro do raciocinio e
+// termina sem fechar o <think> (acontece as vezes com o Nemotron): sem isso a
+// conversa ficaria sem resposta. Nesse caso, o que ela escreveu vira a resposta.
+type answerGuard struct {
+	d        Delta
+	answered bool
+	thought  strings.Builder
+}
+
+func (g *answerGuard) feed(s string, think bool) {
+	if think {
+		g.thought.WriteString(s)
+	} else if strings.TrimSpace(s) != "" {
+		g.answered = true
+	}
+	g.d(s, think)
+}
+
+// finish so deve ser chamado quando a IA terminou sozinha.
+func (g *answerGuard) finish() {
+	if t := strings.TrimSpace(g.thought.String()); !g.answered && t != "" {
+		g.d(t, false)
+	}
 }
 
 // ---------- motor proprio ----------
@@ -229,9 +264,13 @@ func (m *Motor) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 			return Stats{}, err
 		}
 	}
-	sp := &thinkSplit{d: d, think: m.s.ThinkOpen()}
+	g := &answerGuard{d: d}
+	sp := &thinkSplit{d: g.feed, think: m.s.ThinkOpen()}
 	st, err := m.s.Send(ctx, last, sp.feed)
 	sp.flush()
+	if err == nil && ctx.Err() == nil {
+		g.finish()
+	}
 	m.seen = len(hist) + 1
 	return Stats{TokS: st.GenTokS, Tokens: st.Tokens, Ctx: m.s.Pos()}, err
 }

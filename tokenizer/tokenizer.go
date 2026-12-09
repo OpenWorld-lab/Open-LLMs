@@ -72,6 +72,8 @@ func New(g *gguf.File) (*Tokenizer, error) {
 			t.pre, t.AddBOS = preQwen2, false
 		case "gpt-4o":
 			t.pre, t.AddBOS = preGPT4o, false
+		case "tekken", "pixtral":
+			t.pre, t.AddBOS = preTekken, true
 		default:
 			return nil, fmt.Errorf("pre-tokenizador %q ainda nao suportado", p)
 		}

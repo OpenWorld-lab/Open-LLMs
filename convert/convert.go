@@ -46,6 +46,7 @@ type hfConfig struct {
 	Pad        int
 	RopeScale  map[string]any
 	ArchString string
+	Raw        map[string]any // o config.json inteiro (campos proprios de cada arquitetura)
 }
 
 // archs diz, para cada classe do transformers, a arquitetura GGUF.
@@ -53,6 +54,8 @@ var archs = map[string]string{
 	"Qwen3ForCausalLM": "qwen3",
 	"Qwen2ForCausalLM": "qwen2",
 	"LlamaForCausalLM": "llama",
+	// Nemotron-H da NVIDIA (Nemotron 3 Nano e familia): camadas Mamba2 + atencao + MLP
+	"NemotronHForCausalLM": "nemotron_h",
 }
 
 // Supported lista as classes do transformers que o conversor aceita.
@@ -100,6 +103,7 @@ func readConfig(dir string) (*hfConfig, error) {
 		RopeTheta: num("rope_theta", 10000), VocabSize: int(num("vocab_size", 0)),
 		BOS: id("bos_token_id"), EOS: id("eos_token_id"), Pad: id("pad_token_id"),
 	}
+	c.Raw = m
 	c.ModelType, _ = m["model_type"].(string)
 	c.Tied, _ = m["tie_word_embeddings"].(bool)
 	c.KVHeads = int(num("num_key_value_heads", float64(c.Heads)))
@@ -136,7 +140,7 @@ func readConfig(dir string) (*hfConfig, error) {
 	return c, nil
 }
 
-var layerRe = regexp.MustCompile(`^model\.layers\.(\d+)\.(.+)$`)
+var layerRe = regexp.MustCompile(`^(?:model|backbone)\.layers\.(\d+)\.(.+)$`)
 
 var layerNames = map[string]string{
 	"input_layernorm.weight":          "attn_norm.weight",
@@ -153,14 +157,30 @@ var layerNames = map[string]string{
 	"mlp.gate_proj.weight":            "ffn_gate.weight",
 	"mlp.up_proj.weight":              "ffn_up.weight",
 	"mlp.down_proj.weight":            "ffn_down.weight",
+	// Nemotron-H: cada camada tem uma norma e um "mixer" (Mamba2, atencao ou MLP)
+	"norm.weight":            "attn_norm.weight",
+	"mixer.in_proj.weight":   "ssm_in.weight",
+	"mixer.conv1d.weight":    "ssm_conv1d.weight",
+	"mixer.conv1d.bias":      "ssm_conv1d.bias",
+	"mixer.A_log":            "ssm_a",
+	"mixer.D":                "ssm_d",
+	"mixer.dt_bias":          "ssm_dt.bias",
+	"mixer.norm.weight":      "ssm_norm.weight",
+	"mixer.out_proj.weight":  "ssm_out.weight",
+	"mixer.q_proj.weight":    "attn_q.weight",
+	"mixer.k_proj.weight":    "attn_k.weight",
+	"mixer.v_proj.weight":    "attn_v.weight",
+	"mixer.o_proj.weight":    "attn_output.weight",
+	"mixer.up_proj.weight":   "ffn_up.weight",
+	"mixer.down_proj.weight": "ffn_down.weight",
 }
 
 // ggufName traduz o nome do tensor; "" = ignorar.
 func ggufName(name string, tied bool) (string, error) {
 	switch name {
-	case "model.embed_tokens.weight":
+	case "model.embed_tokens.weight", "backbone.embeddings.weight":
 		return "token_embd.weight", nil
-	case "model.norm.weight":
+	case "model.norm.weight", "backbone.norm_f.weight":
 		return "output_norm.weight", nil
 	case "lm_head.weight":
 		if tied {
@@ -285,6 +305,13 @@ func Convert(o Options) error {
 		kv = append(kv, gguf.KV{Key: a + ".rope.dimension_count", Val: uint32(cfg.HeadDim)},
 			gguf.KV{Key: a + ".vocab_size", Val: uint32(cfg.VocabSize)})
 	}
+	if a == "nemotron_h" {
+		hk, err := nemotronKVs(cfg)
+		if err != nil {
+			return err
+		}
+		kv = append(kv[:5:5], hk...)
+	}
 	kv = append(kv, tok...)
 
 	var ts []gguf.WTensor
@@ -314,8 +341,31 @@ func Convert(o Options) error {
 		for i, d := range t.Shape {
 			dims[len(dims)-1-i] = uint64(d) // o GGUF guarda a dimensao contigua primeiro
 		}
+		// Nemotron-H: as pecas pequenas do Mamba2 mudam de forma e ficam em F32
+		var tf func([]float32) []float32
+		keepF32 := false
+		if a == "nemotron_h" {
+			n := uint64(t.elems())
+			switch {
+			case strings.HasSuffix(gn, ".ssm_a"):
+				dims, keepF32 = []uint64{1, n}, true
+				tf = func(x []float32) []float32 { // o arquivo guarda log(-A)
+					for i, v := range x {
+						x[i] = -float32(math.Exp(float64(v)))
+					}
+					return x
+				}
+			case strings.HasSuffix(gn, ".ssm_d"):
+				dims, keepF32 = []uint64{1, n}, true
+			case strings.HasSuffix(gn, ".ssm_conv1d.weight"):
+				dims, keepF32 = []uint64{dims[0], dims[len(dims)-1]}, true
+			case strings.HasSuffix(gn, ".ssm_norm.weight"):
+				g := uint64(cfgInt(cfg, "n_groups", 1))
+				dims, keepF32 = []uint64{n / g, g}, true
+			}
+		}
 		typ := gguf.TypeF32
-		if len(dims) == 2 {
+		if len(dims) == 2 && !keepF32 {
 			typ = qt
 			if gn == "token_embd.weight" || gn == "output.weight" {
 				if qt == gguf.TypeQ4_0 {
@@ -341,6 +391,9 @@ func Convert(o Options) error {
 			if permute > 0 {
 				x = permuteRope(x, permute, cols)
 			}
+			if tf != nil {
+				x = tf(x)
+			}
 			return writeTensor(w, x, typ)
 		}})
 	}
@@ -361,6 +414,58 @@ func Convert(o Options) error {
 		return err
 	}
 	return os.Rename(tmp, o.Out)
+}
+
+func cfgInt(c *hfConfig, k string, def int) int {
+	if v, ok := c.Raw[k].(float64); ok {
+		return int(v)
+	}
+	return def
+}
+
+// nemotronKVs monta os metadados do Nemotron-H. O hybrid_override_pattern diz
+// o tipo de cada camada: M = Mamba2, * = atencao, - = MLP.
+func nemotronKVs(c *hfConfig) ([]gguf.KV, error) {
+	pat, _ := c.Raw["hybrid_override_pattern"].(string)
+	if len(pat) != c.Layers {
+		return nil, fmt.Errorf("hybrid_override_pattern tem %d camadas, o modelo tem %d", len(pat), c.Layers)
+	}
+	ff := make([]uint32, c.Layers)
+	kvh := make([]uint32, c.Layers)
+	for i, ch := range pat {
+		switch ch {
+		case 'M':
+		case '*':
+			kvh[i] = uint32(c.KVHeads)
+		case '-':
+			ff[i] = uint32(c.FF)
+		default:
+			return nil, fmt.Errorf("camada %d do tipo %q ainda nao suportada (Nemotron-H com especialistas)", i, ch)
+		}
+	}
+	nh, hd := cfgInt(c, "mamba_num_heads", 0), cfgInt(c, "mamba_head_dim", 0)
+	if nh == 0 || hd == 0 {
+		return nil, fmt.Errorf("config.json sem mamba_num_heads/mamba_head_dim")
+	}
+	a := "nemotron_h"
+	return []gguf.KV{
+		{Key: a + ".block_count", Val: uint32(c.Layers)},
+		{Key: a + ".context_length", Val: uint32(c.Ctx)},
+		{Key: a + ".embedding_length", Val: uint32(c.Hidden)},
+		{Key: a + ".feed_forward_length", Val: ff},
+		{Key: a + ".attention.head_count", Val: uint32(c.Heads)},
+		{Key: a + ".attention.head_count_kv", Val: kvh},
+		{Key: a + ".attention.key_length", Val: uint32(c.HeadDim)},
+		{Key: a + ".attention.value_length", Val: uint32(c.HeadDim)},
+		{Key: a + ".attention.layer_norm_epsilon", Val: float32(c.Eps)},
+		{Key: a + ".attention.layer_norm_rms_epsilon", Val: float32(c.Eps)},
+		{Key: a + ".ssm.conv_kernel", Val: uint32(cfgInt(c, "conv_kernel", 4))},
+		{Key: a + ".ssm.inner_size", Val: uint32(nh * hd)},
+		{Key: a + ".ssm.state_size", Val: uint32(cfgInt(c, "ssm_state_size", 128))},
+		{Key: a + ".ssm.time_step_rank", Val: uint32(nh)},
+		{Key: a + ".ssm.group_count", Val: uint32(cfgInt(c, "n_groups", 1))},
+		{Key: a + ".vocab_size", Val: uint32(c.VocabSize)},
+	}, nil
 }
 
 // tensorOrder deixa os tensores na ordem das camadas.
