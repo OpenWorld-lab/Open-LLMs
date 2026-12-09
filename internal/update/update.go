@@ -143,27 +143,35 @@ func Exe() (string, error) {
 	return filepath.EvalSymlinks(exe)
 }
 
-// Install baixa a versao tag e coloca no lugar de exe.
-func Install(tag, exe string, prog fetch.Progress) error {
+// Fetch baixa o arquivo name do release tag para dest, conferindo o SHA256.
+func Fetch(tag, name, dest string, prog fetch.Progress) error {
 	dl := Base + "/" + Repo + "/releases/download/" + tag + "/"
-	want, err := sum(dl+"SHA256SUMS.txt", Asset())
+	want, err := sum(dl+"SHA256SUMS.txt", name)
 	if err != nil {
 		return err
 	}
-	tmp := exe + ".new"
-	os.Remove(tmp + ".part") // nao retoma um download de outra versao
-	if err := fetch.Download(dl+Asset(), tmp, prog); err != nil {
+	os.Remove(dest + ".part") // nao retoma um download de outra versao
+	if err := fetch.Download(dl+name, dest, prog); err != nil {
 		return err
 	}
-	if got, err := fileSHA(tmp); err != nil || got != want {
-		os.Remove(tmp)
+	if got, err := fileSHA(dest); err != nil || got != want {
+		os.Remove(dest)
 		if err == nil {
 			err = fmt.Errorf("o arquivo baixado nao confere (SHA256)")
 		}
 		return err
 	}
-	if err := os.Chmod(tmp, 0o755); err != nil {
-		os.Remove(tmp)
+	if err := os.Chmod(dest, 0o755); err != nil {
+		os.Remove(dest)
+		return err
+	}
+	return nil
+}
+
+// Install baixa a versao tag e coloca no lugar de exe.
+func Install(tag, exe string, prog fetch.Progress) error {
+	tmp := exe + ".new"
+	if err := Fetch(tag, Asset(), tmp, prog); err != nil {
 		return err
 	}
 	// No Windows o executavel aberto nao pode ser sobrescrito, mas pode ser renomeado.

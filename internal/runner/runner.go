@@ -2,6 +2,7 @@
 package runner
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -59,6 +60,11 @@ func asset() (string, error) {
 
 // InstallEngine baixa e extrai o llama.cpp, se ainda nao estiver instalado.
 func (r Runner) InstallEngine(prog fetch.Progress) error {
+	return r.InstallEngineCtx(context.Background(), prog)
+}
+
+// InstallEngineCtx e o InstallEngine que da para cancelar.
+func (r Runner) InstallEngineCtx(ctx context.Context, prog fetch.Progress) error {
 	if r.HasEngine() {
 		return nil
 	}
@@ -69,7 +75,7 @@ func (r Runner) InstallEngine(prog fetch.Progress) error {
 	name := fmt.Sprintf("llama-%s-bin-%s", LlamaTag, a)
 	url := fmt.Sprintf("https://github.com/ggml-org/llama.cpp/releases/download/%s/%s", LlamaTag, name)
 	pkg := filepath.Join(r.Home, name)
-	if err := fetch.Download(url, pkg, prog); err != nil {
+	if err := fetch.DownloadCtx(ctx, url, pkg, prog); err != nil {
 		return err
 	}
 	defer os.Remove(pkg)
@@ -78,6 +84,11 @@ func (r Runner) InstallEngine(prog fetch.Progress) error {
 
 // InstallModel baixa o GGUF do modelo, se ainda nao estiver baixado.
 func (r Runner) InstallModel(m catalog.Model, prog fetch.Progress) error {
+	return r.InstallModelCtx(context.Background(), m, prog)
+}
+
+// InstallModelCtx e o InstallModel que da para cancelar.
+func (r Runner) InstallModelCtx(ctx context.Context, m catalog.Model, prog fetch.Progress) error {
 	if r.HasModel(m) {
 		return nil
 	}
@@ -85,7 +96,7 @@ func (r Runner) InstallModel(m catalog.Model, prog fetch.Progress) error {
 		return fmt.Errorf("o arquivo de %s sumiu; converta de novo com open-llms converter", m.Label)
 	}
 	url := fmt.Sprintf("https://huggingface.co/%s/resolve/main/%s", m.Repo, m.File)
-	return fetch.Download(url, r.ModelPath(m), prog)
+	return fetch.DownloadCtx(ctx, url, r.ModelPath(m), prog)
 }
 
 func (r Runner) args(m catalog.Model, ramGB float64) []string {

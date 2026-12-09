@@ -1,0 +1,536 @@
+//! Tudo o que o app guarda entre um uso e outro, num JSON na pasta de dados do usuario.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ProviderKind {
+    #[default]
+    OpenAiCompatible,
+    AnthropicMessages,
+}
+
+impl ProviderKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ProviderKind::OpenAiCompatible => "API de chat (formato OpenAI)",
+            ProviderKind::AnthropicMessages => "API de mensagens (Anthropic)",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub kind: ProviderKind,
+    pub base_url: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum AgentMode {
+    #[default]
+    Code,
+    Plan,
+    Ask,
+    Debug,
+}
+
+impl AgentMode {
+    pub const ALL: [AgentMode; 4] = [
+        AgentMode::Code,
+        AgentMode::Plan,
+        AgentMode::Ask,
+        AgentMode::Debug,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            AgentMode::Code => "Código",
+            AgentMode::Plan => "Planejar",
+            AgentMode::Ask => "Perguntar",
+            AgentMode::Debug => "Depurar",
+        }
+    }
+    pub fn next(self) -> AgentMode {
+        match self {
+            AgentMode::Code => AgentMode::Plan,
+            AgentMode::Plan => AgentMode::Ask,
+            AgentMode::Ask => AgentMode::Debug,
+            AgentMode::Debug => AgentMode::Code,
+        }
+    }
+    pub fn runs_commands(self) -> bool {
+        matches!(self, AgentMode::Code | AgentMode::Debug)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Approval {
+    #[default]
+    Manual,
+    Auto,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    User,
+    Assistant,
+    Tool,
+    Note,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub enum CmdStatus {
+    Waiting,
+    Running,
+    Done(String),
+    Rejected,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Command {
+    pub cmd: String,
+    pub status: CmdStatus,
+    /// "run" (comando de terminal), "web" (abrir uma pagina) ou "busca" (pesquisar na web).
+    #[serde(default = "run_kind")]
+    pub kind: String,
+}
+
+fn run_kind() -> String {
+    "run".into()
+}
+
+/// Os blocos que o agente usa para agir.
+pub const TOOL_BLOCKS: [&str; 3] = ["run", "web", "busca"];
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Message {
+    pub role: Role,
+    pub content: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub mode: AgentMode,
+    #[serde(default)]
+    pub commands: Vec<Command>,
+    #[serde(default)]
+    pub followed_up: bool,
+    #[serde(default)]
+    pub error: bool,
+    /// Text sent to the model but not shown (mentioned files and attachments).
+    #[serde(default)]
+    pub context: String,
+    /// O raciocinio da IA antes da resposta (mostrado fechado).
+    #[serde(default)]
+    pub thinking: String,
+    /// Numeros do fim da resposta, como "12,4 tokens/s".
+    #[serde(default)]
+    pub stats: String,
+}
+
+impl Message {
+    pub fn new(role: Role, content: impl Into<String>) -> Self {
+        Message {
+            role,
+            content: content.into(),
+            model: String::new(),
+            mode: AgentMode::Code,
+            commands: Vec::new(),
+            followed_up: false,
+            error: false,
+            context: String::new(),
+            thinking: String::new(),
+            stats: String::new(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PaneKind {
+    Agent,
+    Terminal,
+    Notebook,
+    Browser,
+    Files,
+}
+
+impl PaneKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            PaneKind::Agent => "Agente",
+            PaneKind::Terminal => "Terminal",
+            PaneKind::Notebook => "Caderno",
+            PaneKind::Browser => "Navegador",
+            PaneKind::Files => "Arquivos",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Cell {
+    pub id: u64,
+    pub markdown: bool,
+    pub source: String,
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub count: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Session {
+    pub id: u64,
+    pub title: String,
+    pub created: String,
+    pub workspace: String,
+    pub messages: Vec<Message>,
+    #[serde(default)]
+    pub panes: Vec<PaneKind>,
+    #[serde(default)]
+    pub active_pane: usize,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub bookmarked: bool,
+    #[serde(default)]
+    pub context_start: usize,
+    #[serde(default)]
+    pub cells: Vec<Cell>,
+    #[serde(default)]
+    pub browser_url: String,
+    #[serde(default)]
+    pub updated: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Workspace {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SavedItem {
+    pub text: String,
+    pub session: u64,
+    pub session_title: String,
+}
+
+/// Qual motor o Open-LLMs usa para rodar as IAs deste PC.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Motor {
+    /// O motor proprio quando a IA tem suporte; senao o llama.cpp.
+    #[default]
+    Auto,
+    LlamaCpp,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Prompts {
+    pub code: String,
+    pub plan: String,
+    pub ask: String,
+    pub debug: String,
+    pub max_steps: u32,
+}
+
+impl Default for Prompts {
+    fn default() -> Self {
+        let web = "Você também tem acesso à internet.\n\nPara pesquisar, escreva o que procurar num bloco de código cuja linguagem é `busca`, exatamente assim:\n```busca\npreço do dólar hoje\n```\n\nPara ler uma página, escreva o endereço num bloco de código cuja linguagem é `web`, exatamente assim:\n```web\nhttps://example.com\n```\n\nSempre com as três crases antes e depois. O app te devolve os resultados ou o texto da página; espere por eles antes de responder.";
+        let tools = format!("Você pode rodar comandos de terminal na pasta de trabalho do usuário. Para rodar um, escreva o comando sozinho num bloco de código cuja linguagem é `run`, por exemplo:\n```run\ndir\n```\nO app mostra o comando ao usuário, roda se ele aprovar e te devolve a saída. Faça um passo de cada vez e espere a saída antes de seguir. Quando terminar a tarefa, responda sem bloco `run`. {web}");
+        Prompts {
+            code: format!("Você é o Open-LLMs, um agente de programação cuidadoso trabalhando na pasta do usuário. Escreva, altere e rode código para concluir a tarefa. Responda em português do Brasil. {tools}"),
+            plan: format!("Você é o Open-LLMs no modo Planejar. Estude o pedido e proponha um plano claro e numerado dos passos que faria. Não rode comandos nem altere arquivos; termine com o plano. Responda em português do Brasil. {web}"),
+            ask: format!("Você é o Open-LLMs no modo Perguntar. Responda as perguntas do usuário de forma clara e direta. Não rode comandos nem altere arquivos. Responda em português do Brasil. {web}"),
+            debug: format!("Você é o Open-LLMs no modo Depurar. Ache a causa do problema do usuário levantando hipóteses e conferindo com comandos pequenos; depois proponha ou faça a correção. Responda em português do Brasil. {tools}"),
+            max_steps: 10,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ThemeChoice {
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SendKey {
+    #[default]
+    Enter,
+    CtrlEnter,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct State {
+    pub providers: Vec<Provider>,
+    pub model_provider: String,
+    pub model: String,
+    #[serde(default)]
+    pub favourites: Vec<String>,
+    pub mode: AgentMode,
+    pub approval: Approval,
+    pub workspaces: Vec<Workspace>,
+    pub current_workspace: usize,
+    pub sessions: Vec<Session>,
+    #[serde(default)]
+    pub saved: Vec<SavedItem>,
+    pub next_id: u64,
+    #[serde(default)]
+    pub motor: Motor,
+    #[serde(default)]
+    pub prompts: Prompts,
+    #[serde(default)]
+    pub theme: ThemeChoice,
+    #[serde(default = "one")]
+    pub zoom: f32,
+    #[serde(default)]
+    pub send_key: SendKey,
+    pub user_name: String,
+    #[serde(default)]
+    pub user_email: String,
+    #[serde(default)]
+    pub notify_sound: bool,
+    #[serde(default = "seven")]
+    pub archive_after_days: u32,
+    #[serde(default)]
+    pub archive_inactive: bool,
+}
+
+fn one() -> f32 {
+    1.0
+}
+fn seven() -> u32 {
+    7
+}
+
+pub fn default_providers() -> Vec<Provider> {
+    let p = |id: &str, name: &str, kind, url: &str, enabled| Provider {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        base_url: url.into(),
+        api_key: String::new(),
+        models: Vec::new(),
+        enabled,
+    };
+    vec![
+        p(
+            crate::engine::PROVIDER,
+            "Open-LLMs (neste PC)",
+            ProviderKind::OpenAiCompatible,
+            "",
+            true,
+        ),
+        p(
+            "openai",
+            "OpenAI",
+            ProviderKind::OpenAiCompatible,
+            "https://api.openai.com/v1",
+            false,
+        ),
+        p(
+            "anthropic",
+            "Anthropic",
+            ProviderKind::AnthropicMessages,
+            "https://api.anthropic.com/v1",
+            false,
+        ),
+        p(
+            "openrouter",
+            "OpenRouter",
+            ProviderKind::OpenAiCompatible,
+            "https://openrouter.ai/api/v1",
+            false,
+        ),
+    ]
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let docs = dirs::document_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let name = docs
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Workspace".into());
+        State {
+            providers: default_providers(),
+            model_provider: crate::engine::PROVIDER.into(),
+            model: String::new(),
+            favourites: Vec::new(),
+            mode: AgentMode::Code,
+            approval: Approval::Manual,
+            workspaces: vec![Workspace {
+                name,
+                path: docs.display().to_string(),
+            }],
+            current_workspace: 0,
+            sessions: Vec::new(),
+            saved: Vec::new(),
+            next_id: 1,
+            motor: Motor::Auto,
+            prompts: Prompts::default(),
+            theme: ThemeChoice::Dark,
+            zoom: 1.0,
+            send_key: SendKey::Enter,
+            user_name: std::env::var("USERNAME")
+                .or_else(|_| std::env::var("USER"))
+                .unwrap_or_else(|_| "Você".into()),
+            user_email: String::new(),
+            notify_sound: false,
+            archive_after_days: 7,
+            archive_inactive: false,
+        }
+    }
+}
+
+/// Pasta dos dados do app. OPEN_LLMS_APP_DATA troca a pasta (os testes usam
+/// uma pasta deles, sem tocar nos dados de verdade).
+pub fn data_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("OPEN_LLMS_APP_DATA").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Open-LLMs")
+}
+
+fn state_path() -> PathBuf {
+    data_dir().join("state.json")
+}
+
+impl State {
+    pub fn load() -> State {
+        let mut s: State = std::fs::read_to_string(state_path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        if s.workspaces.is_empty() {
+            s.workspaces = State::default().workspaces;
+        }
+        if s.current_workspace >= s.workspaces.len() {
+            s.current_workspace = 0;
+        }
+        // o motor do Open-LLMs sempre em primeiro
+        if !s.providers.iter().any(|p| p.id == crate::engine::PROVIDER) {
+            s.providers.insert(0, default_providers().remove(0));
+        }
+        if s.provider(&s.model_provider).is_none() {
+            s.model_provider = crate::engine::PROVIDER.into();
+            s.model.clear();
+        }
+        s
+    }
+
+    pub fn save(&self) {
+        let dir = data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(t) = serde_json::to_string_pretty(self) {
+            let tmp = dir.join("state.json.tmp");
+            if std::fs::write(&tmp, t).is_ok() {
+                let _ = std::fs::rename(&tmp, state_path());
+            }
+        }
+    }
+
+    pub fn provider(&self, id: &str) -> Option<&Provider> {
+        self.providers.iter().find(|p| p.id == id)
+    }
+
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspaces[self.current_workspace.min(self.workspaces.len() - 1)]
+    }
+
+    pub fn workspace_path(&self, name: &str) -> PathBuf {
+        self.workspaces
+            .iter()
+            .find(|w| w.name == name)
+            .map(|w| PathBuf::from(&w.path))
+            .unwrap_or_else(|| PathBuf::from(&self.workspace().path))
+    }
+
+    pub fn session(&self, id: u64) -> Option<&Session> {
+        self.sessions.iter().find(|s| s.id == id)
+    }
+    pub fn session_mut(&mut self, id: u64) -> Option<&mut Session> {
+        self.sessions.iter_mut().find(|s| s.id == id)
+    }
+}
+
+/// Finds ```run blocks in a reply: the commands the agent wants to run.
+pub fn extract_commands(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut lines = text.lines();
+    while let Some(l) = lines.next() {
+        let t = l.trim_start();
+        if let Some(lang) = t.strip_prefix("```") {
+            let lang = lang.trim().to_lowercase();
+            let mut body = Vec::new();
+            for l2 in lines.by_ref() {
+                if l2.trim_start().starts_with("```") {
+                    break;
+                }
+                body.push(l2);
+            }
+            if TOOL_BLOCKS.contains(&lang.as_str()) {
+                let cmd = body.join("\n").trim().to_string();
+                if !cmd.is_empty() {
+                    out.push((lang, cmd));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Reads the current git branch and the local branches of a folder, without running git.
+pub fn git_info(path: &str) -> Option<(String, Vec<String>)> {
+    let git = PathBuf::from(path).join(".git");
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let current = head
+        .trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| head.trim().chars().take(7).collect());
+    let mut branches = Vec::new();
+    fn walk(dir: &std::path::Path, prefix: &str, out: &mut Vec<String>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, &format!("{prefix}{name}/"), out);
+                } else {
+                    out.push(format!("{prefix}{name}"));
+                }
+            }
+        }
+    }
+    walk(&git.join("refs").join("heads"), "", &mut branches);
+    if let Ok(packed) = std::fs::read_to_string(git.join("packed-refs")) {
+        for l in packed.lines() {
+            if let Some(i) = l.find(" refs/heads/") {
+                let b = l[i + 12..].to_string();
+                if !branches.contains(&b) {
+                    branches.push(b);
+                }
+            }
+        }
+    }
+    if !branches.contains(&current) {
+        branches.push(current.clone());
+    }
+    branches.sort();
+    Some((current, branches))
+}

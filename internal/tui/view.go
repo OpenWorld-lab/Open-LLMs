@@ -12,6 +12,7 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/history"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/memory"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
 )
 
 // Logo grande: blocos no degrade da marca e sombra azul escura.
@@ -265,12 +266,7 @@ func shortHome(p string) string {
 	return p
 }
 
-func shortCPU(s string) string {
-	for _, junk := range []string{"(R)", "(TM)", "CPU", "Processor", "13th Gen ", "12th Gen ", "14th Gen ", "11th Gen "} {
-		s = strings.ReplaceAll(s, junk, "")
-	}
-	return strings.Join(strings.Fields(s), " ")
-}
+func shortCPU(s string) string { return sys.ShortCPU(s) }
 
 func (m *Model) sessionView() string {
 	pw := m.panelW()

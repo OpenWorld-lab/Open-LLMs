@@ -14,6 +14,7 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/gguf"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/chat"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/desktop"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/tui"
@@ -26,7 +27,11 @@ var version = "dev"
 
 const usage = `Open-LLMs: IAs no seu PC, so com o processador e a RAM.
 
-  open-llms                 abre a interface (lateral com as IAs + chat)
+  open-llms                 abre a interface no terminal (lateral com as IAs + chat)
+  open-llms app             abre o app de janela: chat, agente que programa, terminal,
+                            caderno Python, navegador e arquivos
+  open-llms api [--porta N] servidor local no formato da API de chat (/v1), com
+                            todas as IAs do catalogo; padrao http://127.0.0.1:11435/v1
   open-llms list            lista os modelos e mostra quais cabem neste PC
   open-llms pull <id>       so baixa o modelo (e o llama.cpp)
   open-llms run <id>        baixa (se precisar) e abre o chat
@@ -96,6 +101,23 @@ func main() {
 			}
 		}
 		if err := runConvert(app.R.Home, app.R.ModelDir(), args[1], q, pub); err != nil {
+			fail(err)
+		}
+	case "app":
+		exe := desktop.Find(app.R.Home, version)
+		if exe == "" {
+			fmt.Println("Baixando o app do Open-LLMs (so na primeira vez)...")
+			var err error
+			if exe, err = desktop.Install(app.R.Home, version, ui.ProgressBar("app   ")); err != nil {
+				fail(err)
+			}
+			fmt.Println()
+		}
+		if err := desktop.Start(exe); err != nil {
+			fail(err)
+		}
+	case "api":
+		if err := runAPI(app.R, app.Info, args[1:]); err != nil {
 			fail(err)
 		}
 	case "hf-login":

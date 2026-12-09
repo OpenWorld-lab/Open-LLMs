@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 type Info struct {
@@ -36,4 +37,13 @@ func Home() string {
 		h = "."
 	}
 	return filepath.Join(h, ".open-llms")
+}
+
+// ShortCPU tira do nome do processador o que so polui: "13th Gen Intel(R)
+// Core(TM) i5-13420H" vira "Intel Core i5-13420H".
+func ShortCPU(s string) string {
+	for _, junk := range []string{"(R)", "(TM)", "CPU", "Processor", "13th Gen ", "12th Gen ", "14th Gen ", "11th Gen "} {
+		s = strings.ReplaceAll(s, junk, "")
+	}
+	return strings.Join(strings.Fields(s), " ")
 }

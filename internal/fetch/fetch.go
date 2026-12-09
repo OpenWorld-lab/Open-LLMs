@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +21,12 @@ type Progress func(done, total int64)
 
 // Download baixa url para dest. Usa dest+".part" e continua de onde parou.
 func Download(url, dest string, prog Progress) error {
+	return DownloadCtx(context.Background(), url, dest, prog)
+}
+
+// DownloadCtx e o Download que para quando ctx e cancelado; o .part fica,
+// e o proximo download continua dali.
+func DownloadCtx(ctx context.Context, url, dest string, prog Progress) error {
 	part := dest + ".part"
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
@@ -27,22 +34,31 @@ func Download(url, dest string, prog Progress) error {
 	var lastErr error
 	for attempt := 0; attempt < 6; attempt++ {
 		if attempt > 0 {
-			time.Sleep(time.Duration(attempt*2) * time.Second)
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(attempt*2) * time.Second):
+			}
 		}
-		lastErr = try(url, part, prog)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		lastErr = try(ctx, url, part, prog)
 		if lastErr == nil {
 			return os.Rename(part, dest)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 	}
 	return fmt.Errorf("nao consegui baixar %s: %w", url, lastErr)
 }
 
-func try(url, part string, prog Progress) error {
+func try(ctx context.Context, url, part string, prog Progress) error {
 	var have int64
 	if st, err := os.Stat(part); err == nil {
 		have = st.Size()
 	}
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return err
 	}

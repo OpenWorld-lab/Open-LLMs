@@ -58,6 +58,44 @@ Quando a conversa enche, as mensagens mais antigas saem da memória da IA e as m
 
 O Open-LLMs lembra a última IA usada. Enquanto uma IA está carregada pelo llama.cpp, ela também fica disponível como API compatível com a da OpenAI em `http://127.0.0.1:8080`.
 
+## O app de janela
+
+Além da interface no terminal, o Open-LLMs tem um app de janela para Windows, Mac e Linux. Abra com:
+
+```bash
+open-llms app
+```
+
+Na primeira vez ele baixa o app (uma vez só, e confere o arquivo). O app liga o motor do Open-LLMs sozinho e desliga junto quando você fecha a janela; as IAs são as mesmas do terminal, na mesma pasta.
+
+<p align="center"><img src="docs/img/5-app-inicio.png" width="820" alt="Tela inicial do app do Open-LLMs"></p>
+
+O que dá para fazer nele:
+
+- **Conversar com as IAs do catálogo.** A IA que ainda não foi baixada baixa sozinha na primeira mensagem, com a barra de andamento. Quem pensa antes de responder (como o DeepSeek-R1) mostra o raciocínio fechado, para abrir se quiser.
+- **Um agente que trabalha numa pasta sua.** No modo Código ele escreve comandos (no PowerShell, no Windows), o app mostra cada um e roda quando você aprova, ou sozinho no modo Automático. Os modos Planejar, Perguntar e Depurar mudam o jeito de trabalhar.
+- **Acesso à internet.** O agente pesquisa na web e abre páginas para ler; a página aberta também aparece no painel Navegador da sessão.
+- **Painéis em cada sessão:** Terminal, Caderno (Python, guardando as variáveis entre células), Navegador e Arquivos (ler, editar e citar no chat com `@arquivo`).
+- **Memória**, a mesma do terminal: o que as IAs lembram de você entre conversas, em Configurações → Motor do Open-LLMs.
+- **Outros provedores**, se quiser: qualquer serviço no formato da API de chat da OpenAI ou da Anthropic, com a sua chave.
+
+<p align="center"><img src="docs/img/6-app-agente.png" width="820" alt="O agente contando as linhas de um arquivo com um comando"></p>
+
+<p align="center"><img src="docs/img/7-app-web.png" width="820" alt="O agente pesquisando na web"></p>
+
+O app fica em `desktop/` (Rust). Os dados dele (sessões e configurações) ficam na pasta de dados do sistema, em `Open-LLMs`; o caminho aparece em Configurações → Sobre e licenças, junto com os créditos das bibliotecas que ele usa.
+
+### A API do Open-LLMs
+
+O app conversa com o motor por uma API no formato da OpenAI, que você também pode usar em outros programas:
+
+```bash
+open-llms api              # http://127.0.0.1:11435/v1
+open-llms api --porta 9000
+```
+
+`GET /v1/models` lista o catálogo (com o que já está baixado e o que cabe no PC), `GET /v1/status` mostra o estado do motor e `POST /v1/chat/completions` conversa, com ou sem `stream`. A IA pedida é baixada e carregada sozinha. A API só atende pedidos deste PC.
+
 ## Comandos
 
 | Comando | O que faz |
@@ -71,6 +109,8 @@ O Open-LLMs lembra a última IA usada. Enquanto uma IA está carregada pelo llam
 | `open-llms info` | Mostra CPU, RAM e disco detectados |
 | `open-llms converter <usuario/modelo>` | Baixa um modelo do Hugging Face e converte (veja abaixo) |
 | `open-llms hf-login` | Só para a equipe: guarda a chave do Hugging Face para publicar IAs |
+| `open-llms app` | Abre o app de janela (baixa na primeira vez) |
+| `open-llms api` | API no formato da OpenAI em `http://127.0.0.1:11435/v1` |
 | `open-llms atualizar` | Instala a última versão do Open-LLMs na hora |
 
 Tudo fica em `~/.open-llms`. Para usar outra pasta, defina a variável `OPEN_LLMS_HOME`.
@@ -191,7 +231,7 @@ cd Open-LLMs
 go build ./cmd/open-llms
 ```
 
-Testes: `go test ./...`. Os prints do README são gerados a partir da própria interface com `scripts/prints/gerar.sh`.
+Testes: `go test ./...`. O app de janela compila com o [Rust](https://rustup.rs): `cd desktop && cargo build --release` (testes: `cargo test`). Os prints do README são gerados a partir da própria interface com `scripts/prints/gerar.sh`.
 
 ## Licença
 

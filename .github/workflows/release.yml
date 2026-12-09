@@ -26,6 +26,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      skip: ${{ steps.v.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,17 +71,68 @@ jobs:
             ext=""; [ "$os" = windows ] && ext=".exe"
             GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${name}${ext}" ./cmd/open-llms
           done
-          cd dist && sha256sum * > SHA256SUMS.txt && ls -la
-      - name: Publicar release
+          ls -la dist
+      - uses: actions/upload-artifact@v4
         if: steps.v.outputs.skip != '1'
+        with:
+          name: cli
+          path: dist/*
+
+  # o app de janela (pasta desktop/, em Rust): um por sistema
+  app:
+    needs: build
+    if: needs.build.outputs.skip != '1'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { runner: windows-latest, asset: open-llms-app-windows-amd64.exe, bin: open-llms-app.exe }
+          - { runner: macos-14, asset: open-llms-app-darwin-arm64, bin: open-llms-app }
+          - { runner: macos-13, asset: open-llms-app-darwin-amd64, bin: open-llms-app }
+          - { runner: ubuntu-22.04, asset: open-llms-app-linux-amd64, bin: open-llms-app }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bibliotecas do Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Testes e compilacao
+        working-directory: desktop
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.v.outputs.version }}
+          OPEN_LLMS_VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -eu
+          cargo test --release
+          cargo build --release
+          mkdir -p ../app-dist
+          cp "target/release/${{ matrix.bin }}" "../app-dist/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: app-dist/*
+
+  publish:
+    needs: [build, app]
+    if: needs.build.outputs.skip != '1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          cd dist && chmod +x * && sha256sum * > SHA256SUMS.txt && ls -la && cd ..
           msg=$(git log -1 --format=%s)
           gh release create "${VERSION}" dist/* --target "${GITHUB_SHA}" --latest \
             --title "Open-LLMs ${VERSION}" \
             --notes "${msg}
 
-          O Open-LLMs se atualiza sozinho ao abrir. Para instalar pela primeira vez, veja o README. Windows: open-llms-windows-amd64.exe. Mac com chip Apple: open-llms-darwin-arm64. Linux: open-llms-linux-amd64."
+          O Open-LLMs se atualiza sozinho ao abrir. Para instalar pela primeira vez, veja o README. Windows: open-llms-windows-amd64.exe. Mac com chip Apple: open-llms-darwin-arm64. Linux: open-llms-linux-amd64. O app de janela abre com \`open-llms app\` (baixa sozinho na primeira vez)."
