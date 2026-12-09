@@ -12,6 +12,7 @@ on:
       - "**.md"
       - "docs/**"
       - "scripts/prints/**"
+      - "catalogo.json"
   workflow_dispatch:
 
 permissions:

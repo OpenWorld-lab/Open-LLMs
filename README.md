@@ -58,6 +58,7 @@ O Open-LLMs lembra a última IA usada. Enquanto uma IA está carregada pelo llam
 | `open-llms motor qwen3-4b` | Chat no motor próprio (experimental) |
 | `open-llms info` | Mostra CPU, RAM e disco detectados |
 | `open-llms converter <usuario/modelo>` | Baixa um modelo do Hugging Face e converte (veja abaixo) |
+| `open-llms hf-login` | Guarda a chave do Hugging Face para publicar IAs convertidas |
 | `open-llms atualizar` | Instala a última versão do Open-LLMs na hora |
 
 Tudo fica em `~/.open-llms`. Para usar outra pasta, defina a variável `OPEN_LLMS_HOME`.
@@ -86,6 +87,17 @@ Ele confere se a arquitetura é suportada antes de baixar, baixa, converte e apa
 - **Compressão:** `q4_0` (padrão, mais leve e rápida), `q8_0` (mais fiel) ou `f16`. Exemplo: `open-llms converter Qwen/Qwen3-1.7B q8_0`.
 - **Arquiteturas:** Qwen3, Qwen2 e Qwen2.5 (incluindo os DeepSeek-R1 Distill feitos sobre o Qwen) e Llama 3.x.
 - **Pasta local:** também aceita uma pasta com `config.json`, `tokenizer.json` e os `.safetensors`. Serve para modelos que pedem login no Hugging Face: baixe pelo navegador e converta a pasta.
+
+### Publicar para todo mundo
+
+Quem faz parte da organização [OpenWorld-lab no Hugging Face](https://huggingface.co/OpenWorld-lab) pode publicar a IA convertida, e ela aparece no seletor de todos os usuários, no grupo **Comunidade**, sem precisar de versão nova do app:
+
+```bash
+open-llms hf-login                                   # uma vez: cola a chave de escrita do Hugging Face
+open-llms converter Qwen/Qwen2.5-1.5B-Instruct --publicar
+```
+
+O comando converte, sobe o arquivo para `OpenWorld-lab/<modelo>-GGUF` (com a licença e os créditos do original) e acrescenta a IA em [`catalogo.json`](catalogo.json), a lista que o app baixa quando abre. Para gravar a lista ele usa o `gh` (GitHub CLI) de quem tem permissão no repositório; sem isso, ele mostra a linha pronta para colar.
 
 O resultado sai igual, byte por byte, ao das ferramentas do llama.cpp. Foi conferido em Qwen3 0.6B, Llama 3.2 1B e DeepSeek-R1 Distill 1.5B, nas compressões Q8_0 e Q4_0.
 

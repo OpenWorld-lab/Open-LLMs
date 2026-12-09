@@ -2,12 +2,16 @@
 package main
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/OpenWorld-lab/Open-LLMs/convert"
+	"github.com/OpenWorld-lab/Open-LLMs/gguf"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/chat"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
@@ -31,7 +35,10 @@ const usage = `Open-LLMs: IAs no seu PC, so com o processador e a RAM.
   open-llms converter <usuario/modelo> [q4_0|q8_0|f16]
                             baixa um modelo do Hugging Face e converte para o
                             Open-LLMs (Qwen3, Qwen2.5, DeepSeek-R1 Distill, Llama 3);
-                            aceita tambem uma pasta com config.json e .safetensors
+                            aceita tambem uma pasta com config.json e .safetensors;
+                            com --publicar, sobe para a OpenWorld-lab no Hugging Face
+                            e coloca na lista de IAs de todo mundo
+  open-llms hf-login        guarda a sua chave do Hugging Face (para --publicar)
   open-llms atualizar       instala a ultima versao do Open-LLMs agora
 
 Os arquivos ficam em %s (mude com OPEN_LLMS_HOME).
@@ -47,6 +54,7 @@ func main() {
 		R    runner.Runner
 		Info sys.Info
 	}{runner.Runner{Home: home}, sys.Detect(home)}
+	catalog.LoadRemote(app.R.Home)
 	catalog.LoadLocal(app.R.ModelDir())
 	args := os.Args[1:]
 	if len(args) == 0 {
@@ -77,11 +85,20 @@ func main() {
 		if len(args) < 2 {
 			fail(fmt.Errorf("falta o modelo: open-llms converter usuario/modelo [q4_0|q8_0|f16]"))
 		}
-		q := "q4_0"
-		if len(args) > 2 {
-			q = strings.ToLower(args[2])
+		q, pub := "q4_0", false
+		for _, a := range args[2:] {
+			switch a = strings.ToLower(a); a {
+			case "--publicar", "-p", "--publish":
+				pub = true
+			default:
+				q = a
+			}
 		}
-		if err := runConvert(app.R.Home, app.R.ModelDir(), args[1], q); err != nil {
+		if err := runConvert(app.R.Home, app.R.ModelDir(), args[1], q, pub); err != nil {
+			fail(err)
+		}
+	case "hf-login":
+		if err := hfLogin(); err != nil {
 			fail(err)
 		}
 	case "atualizar", "update":
@@ -151,8 +168,15 @@ func fail(err error) {
 }
 
 // runConvert baixa (se for um repositorio) e converte um modelo do Hugging Face.
-func runConvert(home, modelDir, src, q string) error {
-	dir, name, cleanup := src, filepath.Base(filepath.Clean(src)), false
+func runConvert(home, modelDir, src, q string, pub bool) error {
+	if pub { // confere a chave antes de baixar e converter
+		user, err := convert.CheckAccess(convert.Token())
+		if err != nil {
+			return err
+		}
+		fmt.Println("Vai publicar como " + user + " na " + convert.HubOrg + ".")
+	}
+	dir, name, cleanup, srcRepo := src, filepath.Base(filepath.Clean(src)), false, ""
 	if st, err := os.Stat(src); err != nil || !st.IsDir() {
 		if strings.Count(src, "/") != 1 {
 			return fmt.Errorf("use usuario/modelo (como Qwen/Qwen2.5-1.5B-Instruct) ou uma pasta")
@@ -179,6 +203,7 @@ func runConvert(home, modelDir, src, q string) error {
 			return err
 		}
 		cleanup = true
+		srcRepo = src
 	}
 	id := strings.ToLower(name) + "-" + q
 	out := filepath.Join(modelDir, catalog.LocalDir, id+".gguf")
@@ -192,11 +217,104 @@ func runConvert(home, modelDir, src, q string) error {
 	if err != nil {
 		return err
 	}
+	if pub {
+		if err := publish(out, dir, name, id, q, srcRepo); err != nil {
+			return err
+		}
+	}
 	if cleanup {
 		os.RemoveAll(dir) // os originais ocupam muito espaco
 	}
 	st, _ := os.Stat(out)
 	fmt.Printf("Pronto: %s (%.1f GB).\nAbra o open-llms e escolha em Ctrl+P > %s, ou rode: open-llms run %s\n",
 		filepath.Base(out), float64(st.Size())/(1<<30), catalog.LocalFamily, id)
+	return nil
+}
+
+// publish sobe a IA convertida para a OpenWorld-lab e coloca ela na lista.
+func publish(out, dir, name, id, q, srcRepo string) error {
+	g, err := gguf.Open(out)
+	if err != nil {
+		return err
+	}
+	arch := g.String("general.architecture")
+	g.Close()
+	st, _ := os.Stat(out)
+	repo := name + "-GGUF"
+	license := ""
+	if srcRepo != "" {
+		license = convert.SourceInfo(srcRepo)
+	}
+	var extra []string
+	for _, l := range []string{"LICENSE", "LICENSE.txt", "LICENSE.md"} {
+		if _, err := os.Stat(filepath.Join(dir, l)); err == nil {
+			extra = append(extra, filepath.Join(dir, l))
+		}
+	}
+	card := "---\n"
+	if license != "" {
+		card += "license: " + license + "\n"
+	}
+	if srcRepo != "" {
+		card += "base_model: " + srcRepo + "\n"
+	}
+	card += "tags:\n- gguf\n- open-llms\n---\n\n# " + name + " (GGUF)\n\n"
+	if srcRepo != "" {
+		card += "Conversão de [" + srcRepo + "](https://huggingface.co/" + srcRepo + ") para GGUF, "
+	} else {
+		card += "Conversão para GGUF, "
+	}
+	card += "feita com o conversor do [Open-LLMs](https://github.com/OpenWorld-lab/Open-LLMs). " +
+		"Os pesos são os do modelo original; a licença e os créditos são os dele.\n\n" +
+		"Para usar: instale o Open-LLMs e escolha a IA no seletor (Ctrl+P), no grupo " + catalog.RemoteFamily + ".\n"
+	err = convert.Publish(convert.PublishOptions{
+		Token: convert.Token(), Repo: repo, GGUF: out, Extra: extra, Card: card,
+		Progress: ui.ProgressBar(filepath.Base(out)),
+		Log:      func(s string) { fmt.Println(s) },
+	})
+	fmt.Println()
+	if err != nil {
+		return err
+	}
+	fmt.Println("No ar: https://huggingface.co/" + convert.HubOrg + "/" + repo)
+	e := catalog.Entry{
+		ID: id, Label: name + " (" + strings.ToUpper(q) + ")", Repo: convert.HubOrg + "/" + repo,
+		File: filepath.Base(out), SizeGB: math.Round(float64(st.Size())/(1<<30)*10) / 10,
+		Strong: "Convertida pela comunidade a partir de " + cmp.Or(srcRepo, name) + ".", OwnMotor: catalog.MotorArch(arch),
+	}
+	if err := catalog.AddToGitHub(e); err != nil {
+		b, _ := json.MarshalIndent(e, "    ", "  ")
+		fmt.Printf("Nao consegui colocar na lista sozinho (%v).\nAbra %s e acrescente dentro de \"modelos\":\n    %s\n",
+			err, catalog.EditURL, b)
+		return nil
+	}
+	fmt.Println("Pronto: " + e.Label + " já aparece em Ctrl+P > " + catalog.RemoteFamily + " para todo mundo.")
+	return nil
+}
+
+// hfLogin guarda a chave do Hugging Face no lugar padrao.
+func hfLogin() error {
+	fmt.Println("Crie uma chave com permissao de escrita em https://huggingface.co/settings/tokens")
+	fmt.Print("e cole aqui: ")
+	var t string
+	fmt.Scanln(&t)
+	t = strings.TrimSpace(t)
+	if t == "" {
+		return fmt.Errorf("nenhuma chave colada")
+	}
+	user, err := convert.CheckAccess(t)
+	if user == "" {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(convert.TokenPath()), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(convert.TokenPath(), []byte(t), 0o600); err != nil {
+		return err
+	}
+	fmt.Println("Chave de " + user + " guardada.")
+	if err != nil {
+		fmt.Println("Aviso: " + err.Error())
+	}
 	return nil
 }

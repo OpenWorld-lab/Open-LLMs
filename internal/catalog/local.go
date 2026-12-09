@@ -49,3 +49,6 @@ func LoadLocal(modelDir string) {
 		})
 	}
 }
+
+// MotorArch diz se o motor proprio roda essa arquitetura.
+func MotorArch(arch string) bool { return motorArchs[arch] }
