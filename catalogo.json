@@ -8,6 +8,15 @@
       "gb": 0.9,
       "descricao": "Convertida pela comunidade a partir de Qwen/Qwen2.5-1.5B-Instruct.",
       "motor_proprio": true
+    },
+    {
+      "id": "qwen3-4b-q4_0",
+      "nome": "Qwen3-4B (Q4_0)",
+      "repo": "Openworld-lab/Qwen3-4B-GGUF",
+      "arquivo": "qwen3-4b-q4_0.gguf",
+      "gb": 2.3,
+      "descricao": "Convertida pela comunidade a partir de Qwen/Qwen3-4B.",
+      "motor_proprio": true
     }
   ]
 }
