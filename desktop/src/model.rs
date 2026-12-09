@@ -113,7 +113,7 @@ fn run_kind() -> String {
 /// Sobe quando os textos padrao do agente mudam.
 pub const PROMPTS_VERSION: u32 = 2;
 
-pub const TOOL_BLOCKS: [&str; 4] = ["run", "arquivo", "web", "busca"];
+pub const TOOL_BLOCKS: [&str; 6] = ["run", "arquivo", "web", "busca", "mcp", "skill"];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Message {
@@ -311,6 +311,13 @@ pub struct State {
     pub archive_after_days: u32,
     #[serde(default)]
     pub archive_inactive: bool,
+    /// Servidores MCP que a pessoa pos (os de plugins vem dos plugins).
+    pub mcp_servers: Vec<crate::mcp::ServerCfg>,
+    /// Skills e plugins desligados (pelo nome).
+    pub skills_off: Vec<String>,
+    pub plugins_off: Vec<String>,
+    /// Baixar e instalar as versoes novas sozinho.
+    pub auto_update: bool,
 }
 
 fn one() -> f32 {
@@ -399,6 +406,10 @@ impl Default for State {
             notify_sound: false,
             archive_after_days: 7,
             archive_inactive: false,
+            mcp_servers: Vec::new(),
+            skills_off: Vec::new(),
+            plugins_off: Vec::new(),
+            auto_update: true,
         }
     }
 }
@@ -504,6 +515,38 @@ pub fn tool_block(fence: &str, body: &[&str]) -> Option<(String, String)> {
         None => (fence, ""),
     };
     let lang = lang.to_lowercase();
+    if lang == "skill" {
+        let name = if rest.is_empty() {
+            body.join(" ").trim().to_string()
+        } else {
+            rest.to_string()
+        };
+        let name = name.trim_matches(['`', '"', '\'', ' ', '/']).to_string();
+        return (!name.is_empty() && !name.contains('\n')).then_some((lang, name));
+    }
+    if lang == "mcp" {
+        // ```mcp servidor/ferramenta  e os argumentos em JSON embaixo
+        let mut body: Vec<&str> = body.to_vec();
+        let mut head = rest.to_string();
+        if head.is_empty() {
+            while body.first().map(|l| l.trim().is_empty()).unwrap_or(false) {
+                body.remove(0);
+            }
+            if body
+                .first()
+                .map(|l| l.contains('/') && !l.trim_start().starts_with('{'))
+                != Some(true)
+            {
+                return None;
+            }
+            head = body.remove(0).trim().to_string();
+        }
+        let head = head.trim_matches(['`', '"', '\'', ' ']).to_string();
+        if !head.contains('/') {
+            return None;
+        }
+        return Some((lang, format!("{head}\n{}", body.join("\n").trim())));
+    }
     if lang == "arquivo" {
         let mut body: Vec<&str> = body.to_vec();
         let mut path = rest.to_string();
@@ -610,6 +653,13 @@ mod tests_estado {
         assert_eq!(b[0], ("arquivo".into(), "ola.py\n    print('olá')".into()));
         assert_eq!(b[1], ("run".into(), "python ola.py".into()));
         assert_eq!(b[2], ("arquivo".into(), "src/a.txt\noi".into()));
+        let t = "```mcp notas/buscar\n{\"q\": \"x\"}\n```\n```mcp\ncalc/somar\n{}\n```\n```skill\nrevisar-pr\n```\n```skill cafe\n```";
+        let b = extract_commands(t);
+        assert_eq!(b.len(), 4, "{b:?}");
+        assert_eq!(b[0], ("mcp".into(), "notas/buscar\n{\"q\": \"x\"}".into()));
+        assert_eq!(b[1], ("mcp".into(), "calc/somar\n{}".into()));
+        assert_eq!(b[2], ("skill".into(), "revisar-pr".into()));
+        assert_eq!(b[3], ("skill".into(), "cafe".into()));
     }
 
     #[test]

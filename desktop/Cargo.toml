@@ -18,6 +18,7 @@ ureq = { version = "2", features = ["json"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 dirs = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+sha2 = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }

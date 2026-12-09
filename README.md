@@ -78,10 +78,36 @@ O que dá para fazer nele:
 - **Painéis em cada sessão:** Terminal, Caderno (Python, guardando as variáveis entre células), Navegador e Arquivos (ler, editar e citar no chat com `@arquivo`).
 - **Memória**, a mesma do terminal: o que as IAs lembram de você entre conversas, em Configurações → Motor do Open-LLMs.
 - **Outros provedores**, se quiser: qualquer serviço no formato da API de chat da OpenAI ou da Anthropic, com a sua chave.
+- **Servidores MCP.** Ligue ferramentas de outros programas, rodando neste PC (ex.: `npx -y @modelcontextprotocol/server-filesystem C:/Projetos`) ou por um endereço http (com a chave nos cabeçalhos), em Configurações → Servidores MCP. O agente vê as ferramentas e usa com a sua aprovação.
+- **Skills.** Instruções prontas para certas tarefas: uma pasta com um `SKILL.md` (nome, descrição e os passos). O agente lê a skill certa quando a tarefa pede, ou você escreve `/nome-da-skill` no começo da mensagem. Valem as suas (Configurações → Skills) e as da pasta `.open-llms/skills` de cada projeto.
+- **Plugins.** Pacotes que juntam skills e servidores MCP, instalados de um repositório Git ou de uma pasta (Configurações → Plugins). Formato logo abaixo.
+- **Atualiza sozinho.** Cada mudança no código vira uma versão nova; o app confere ao abrir e a cada 6 horas, baixa, confere o SHA256 e pede para reiniciar. Dá para desligar em Configurações → Sobre e licenças.
 
 <p align="center"><img src="docs/img/6-app-agente.png" width="820" alt="O agente contando as linhas de um arquivo com um comando"></p>
 
 <p align="center"><img src="docs/img/7-app-web.png" width="820" alt="O agente pesquisando na web"></p>
+
+<p align="center"><img src="docs/img/8-app-mcp.png" width="820" alt="O agente usando uma ferramenta de um servidor MCP"></p>
+
+<p align="center"><img src="docs/img/9-app-extensoes.png" width="820" alt="Servidores MCP nas configurações do app"></p>
+
+### Fazer um plugin
+
+Um plugin é uma pasta (ou um repositório Git) com um `plugin.json`, uma pasta `skills/` com uma subpasta por skill e, se quiser, servidores MCP. `${PLUGIN_DIR}` vira o caminho da pasta do plugin:
+
+```json
+{
+  "name": "notas",
+  "version": "1.0",
+  "description": "Resumos e buscas nas suas notas",
+  "mcpServers": {
+    "notas": { "command": "node", "args": ["${PLUGIN_DIR}/servidor.js"], "env": {} },
+    "na-web": { "url": "https://exemplo.com/mcp", "headers": { "Authorization": "Bearer sua-chave" } }
+  }
+}
+```
+
+Os servidores também podem vir num `.mcp.json` ao lado, no mesmo formato.
 
 O app fica em `desktop/` (Rust). Os dados dele (sessões e configurações) ficam na pasta de dados do sistema, em `Open-LLMs`; o caminho aparece em Configurações → Sobre e licenças, junto com os créditos das bibliotecas que ele usa.
 

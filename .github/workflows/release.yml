@@ -140,4 +140,4 @@ jobs:
             --title "Open-LLMs ${VERSION}" \
             --notes "${msg}
 
-          O Open-LLMs se atualiza sozinho ao abrir. Para instalar pela primeira vez, veja o README. Windows: open-llms-windows-amd64.exe. Mac com chip Apple: open-llms-darwin-arm64. Linux: open-llms-linux-amd64. O app de janela abre com \`open-llms app\` (baixa sozinho na primeira vez)."
+          O Open-LLMs e o app de janela se atualizam sozinhos. Para instalar pela primeira vez, veja o README. Windows: open-llms-windows-amd64.exe. Mac com chip Apple: open-llms-darwin-arm64. Linux: open-llms-linux-amd64. O app de janela abre com \`open-llms app\` (baixa sozinho na primeira vez)."

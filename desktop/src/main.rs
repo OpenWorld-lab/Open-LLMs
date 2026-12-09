@@ -2,17 +2,34 @@
 mod app;
 mod engine;
 mod llm;
+mod mcp;
 mod model;
 mod pages;
 mod panes;
+mod plugins;
+mod skills;
 mod theme;
 mod tools;
+mod update;
 
 use eframe::egui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    update::cleanup();
+    // --atualizar: confere e instala a versao nova sem abrir a janela
+    if args.iter().any(|a| a == "--atualizar") {
+        match update::check_and_install() {
+            Ok(Some(v)) => println!("Pronto: instalei a {v}. Ela vale na próxima vez que abrir."),
+            Ok(None) => println!("Já está na última versão ({}).", update::current()),
+            Err(e) => {
+                eprintln!("Não consegui atualizar: {e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     let shot = args
         .iter()
         .position(|a| a == "--screenshot")

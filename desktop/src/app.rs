@@ -4,6 +4,7 @@ use crate::llm::{self, ChatRequest, LlmEvent};
 use crate::model::*;
 use crate::theme::{self, body, ic, icon_font, mono, strong, Palette};
 use crate::tools;
+use crate::{mcp, plugins, skills, update};
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, Id, Layout, Margin, Rect, Response,
     Sense, Stroke, StrokeKind, UiBuilder,
@@ -45,6 +46,44 @@ pub enum Bg {
     },
     Engine(EngineEvent),
     Catalog(Result<(Vec<CatModel>, engine::Status), String>),
+    Mcp {
+        name: String,
+        cfg: mcp::ServerCfg,
+        result: Result<mcp::Client, String>,
+    },
+    Update {
+        manual: bool,
+        result: Result<Option<String>, String>,
+    },
+    PluginInstalled(Result<String, String>),
+}
+
+/// Como esta cada servidor MCP.
+#[derive(Clone, PartialEq)]
+pub enum McpState {
+    Connecting,
+    Ready(Vec<(String, String)>),
+    Failed(String),
+}
+
+/// Como esta a atualizacao do app.
+#[derive(Clone, PartialEq)]
+pub enum UpdState {
+    Idle,
+    Checking,
+    Current,
+    Ready(String),
+    Failed(String),
+}
+
+/// O formulario de servidor MCP nas configuracoes: (nome, comando, variaveis, editando).
+#[derive(Default)]
+pub struct McpForm {
+    pub name: String,
+    pub command: String,
+    pub env: String,
+    pub editing: Option<String>,
+    pub error: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,6 +105,9 @@ pub enum Section {
     Shortcuts,
     Cleanup,
     About,
+    Mcp,
+    Skills,
+    Plugins,
 }
 
 pub struct TermState {
@@ -402,6 +444,21 @@ pub struct App {
     shot_requested: bool,
     dirty: bool,
     last_save: f64,
+    /// Os servidores MCP ligados, as configuracoes com que foram ligados e como estao.
+    pub mcp: mcp::Registry,
+    pub mcp_cfgs: HashMap<String, mcp::ServerCfg>,
+    pub mcp_status: HashMap<String, McpState>,
+    pub mcp_form: McpForm,
+    pub plugins: Vec<plugins::Plugin>,
+    pub skills: Vec<skills::Skill>,
+    pub ext_scanned: f64,
+    pub plugin_url: String,
+    pub plugin_busy: bool,
+    pub plugin_note: String,
+    pub confirm_remove: Option<String>,
+    pub new_skill: String,
+    pub upd: UpdState,
+    last_upd_check: f64,
 }
 
 impl App {
@@ -478,6 +535,20 @@ impl App {
             shot_requested: false,
             dirty: false,
             last_save: 0.0,
+            mcp: Default::default(),
+            mcp_cfgs: HashMap::new(),
+            mcp_status: HashMap::new(),
+            mcp_form: McpForm::default(),
+            plugins: Vec::new(),
+            skills: Vec::new(),
+            ext_scanned: 0.0,
+            plugin_url: String::new(),
+            plugin_busy: false,
+            plugin_note: String::new(),
+            confirm_remove: None,
+            new_skill: String::new(),
+            upd: UpdState::Idle,
+            last_upd_check: 0.0,
         };
         // --tela: abre direto numa tela (para as fotos do README e os testes)
         match arg("--tela").as_deref() {
@@ -493,6 +564,9 @@ impl App {
                     "provedores" => Section::Providers,
                     "agente" => Section::Agents,
                     "sobre" => Section::About,
+                    "mcp" => Section::Mcp,
+                    "skills" => Section::Skills,
+                    "plugins" => Section::Plugins,
                     _ => Section::LocalServer,
                 };
             }
@@ -504,7 +578,191 @@ impl App {
             _ => {}
         }
         app.start_engine();
+        app.refresh_ext();
+        app.sync_mcp();
+        // nas fotos de teste so confere com um servidor de teste (OPEN_LLMS_UPDATE_BASE)
+        let test_server = std::env::var_os("OPEN_LLMS_UPDATE_BASE").is_some();
+        if (app.shot.is_none() || test_server) && app.st.auto_update && update::possible() {
+            app.check_update(false);
+        }
         app
+    }
+
+    // ---------- extensoes: MCP, skills, plugins e atualizacao ----------
+
+    /// Rele os plugins e as skills do disco.
+    pub fn refresh_ext(&mut self) {
+        self.plugins = plugins::list(&self.st.plugins_off);
+        let ws = PathBuf::from(&self.st.workspace().path);
+        self.skills = skills::all(Some(&ws), &self.plugins);
+        self.ext_scanned = self.ctx.input(|i| i.time);
+    }
+
+    /// Os servidores MCP de todos os lugares: os da pessoa e os dos plugins ligados.
+    pub fn mcp_all(&self) -> Vec<mcp::ServerCfg> {
+        let mut v = self.st.mcp_servers.clone();
+        for p in self
+            .plugins
+            .iter()
+            .filter(|p| p.enabled && p.error.is_empty())
+        {
+            for s in &p.servers {
+                let mut s = s.clone();
+                if v.iter().any(|o| o.name == s.name) {
+                    s.name = format!("{}-{}", p.id, s.name);
+                }
+                v.push(s);
+            }
+        }
+        v
+    }
+
+    /// Liga os servidores que faltam e desliga os que sairam ou mudaram.
+    pub fn sync_mcp(&mut self) {
+        let want: Vec<mcp::ServerCfg> = self
+            .mcp_all()
+            .into_iter()
+            .filter(|s| s.enabled && !s.name.trim().is_empty() && !s.command.trim().is_empty())
+            .collect();
+        let stale: Vec<String> = self
+            .mcp_cfgs
+            .iter()
+            .filter(|(n, c)| !want.iter().any(|w| w.name == **n && w == *c))
+            .map(|(n, _)| n.clone())
+            .collect();
+        for n in stale {
+            self.drop_mcp(&n);
+        }
+        for w in want {
+            if !self.mcp_cfgs.contains_key(&w.name) {
+                self.connect_mcp(w);
+            }
+        }
+    }
+
+    fn drop_mcp(&mut self, name: &str) {
+        self.mcp_cfgs.remove(name);
+        self.mcp_status.remove(name);
+        let c = self.mcp.lock().ok().and_then(|mut r| r.remove(name));
+        if let Some(c) = c {
+            std::thread::spawn(move || drop(c)); // desligar pode levar um segundo
+        }
+    }
+
+    fn connect_mcp(&mut self, cfg: mcp::ServerCfg) {
+        let name = cfg.name.clone();
+        self.mcp_cfgs.insert(name.clone(), cfg.clone());
+        self.mcp_status.insert(name.clone(), McpState::Connecting);
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let result = mcp::Client::connect(&cfg);
+            let _ = tx.send(Bg::Mcp { name, cfg, result });
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn drop_mcp_pub(&mut self, name: &str) {
+        self.drop_mcp(name);
+    }
+
+    /// Marca que o estado mudou (grava em seguida).
+    pub fn dirty_save(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn reconnect_mcp(&mut self, name: &str) {
+        self.drop_mcp(name);
+        self.sync_mcp();
+    }
+
+    /// As skills que valem para a pasta desta sessao (sem as desligadas).
+    pub fn session_skills(&self, sid: u64) -> Vec<skills::Skill> {
+        skills::all(Some(&self.session_dir(sid)), &self.plugins)
+            .into_iter()
+            .filter(|s| !self.st.skills_off.contains(&s.name))
+            .collect()
+    }
+
+    /// O pedaco das instrucoes do agente que fala das ferramentas MCP e das skills.
+    fn ext_prompt(&self, sid: u64) -> String {
+        let mut out = String::new();
+        let mut servers: Vec<(String, Vec<mcp::ToolInfo>)> = self
+            .mcp
+            .lock()
+            .map(|r| {
+                r.iter()
+                    .map(|(n, c)| (n.clone(), c.tools.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        servers.sort_by(|a, b| a.0.cmp(&b.0));
+        if servers.iter().any(|(_, t)| !t.is_empty()) {
+            out.push_str("\n\nVocê também tem ferramentas MCP. Para usar uma, escreva num bloco cuja linguagem é `mcp` seguida de servidor/ferramenta, com os argumentos em JSON embaixo, exatamente assim:\n```mcp servidor/ferramenta\n{\"argumento\": \"valor\"}\n```\nO app usa a ferramenta (com a aprovação do usuário) e te devolve o resultado. Ferramentas ligadas:");
+            let mut n = 0;
+            'all: for (srv, tools) in &servers {
+                for t in tools {
+                    if out.len() > 14_000 || n >= 80 {
+                        out.push_str("\n- (e mais algumas)");
+                        break 'all;
+                    }
+                    let d: String = t.description.chars().take(200).collect();
+                    let d = d.replace('\n', " ");
+                    out.push_str(&format!(
+                        "\n- {srv}/{}: {}{}Argumentos: {}",
+                        t.name,
+                        d,
+                        if d.is_empty() || d.ends_with('.') {
+                            " "
+                        } else {
+                            ". "
+                        },
+                        mcp::args_summary(&t.schema)
+                    ));
+                    n += 1;
+                }
+            }
+        }
+        let sk = self.session_skills(sid);
+        if !sk.is_empty() {
+            out.push_str("\n\nVocê tem skills: instruções prontas para certas tarefas. Quando uma servir para o pedido, leia ela antes de começar, com um bloco cuja linguagem é `skill`, assim:\n```skill\nnome-da-skill\n```\nSkills disponíveis:");
+            for s in sk.iter().take(60) {
+                let d: String = s.description.chars().take(200).collect();
+                out.push_str(&format!("\n- {}: {}", s.name, d.replace('\n', " ")));
+            }
+        }
+        out
+    }
+
+    /// Confere se tem versao nova (e instala, se tiver).
+    pub fn check_update(&mut self, manual: bool) {
+        if self.upd == UpdState::Checking || matches!(self.upd, UpdState::Ready(_)) {
+            return;
+        }
+        self.upd = UpdState::Checking;
+        self.last_upd_check = self.ctx.input(|i| i.time);
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        let engine = self.engine.exe.clone();
+        std::thread::spawn(move || {
+            let result = update::check_and_install();
+            if let Ok(Some(_)) = result {
+                update::update_engine(engine);
+            }
+            let _ = tx.send(Bg::Update { manual, result });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Fecha e abre de novo, ja na versao nova.
+    pub fn restart_now(&mut self) {
+        self.st.save();
+        match update::restart() {
+            Ok(()) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => self.notify(format!(
+                "Não consegui abrir de novo: {e}. Feche e abra o app."
+            )),
+        }
     }
 
     /// Liga o motor do Open-LLMs; quando ele fica pronto, busca o catalogo.
@@ -668,6 +926,23 @@ impl App {
         }
         let dir = self.session_dir(sid);
         let mut context = String::new();
+        // /nome-da-skill no comeco: a skill vai junto com a mensagem
+        if let Some(name) = cmd
+            .strip_prefix('/')
+            .and_then(|c| c.split_whitespace().next())
+        {
+            if let Some(sk) = self
+                .session_skills(sid)
+                .into_iter()
+                .find(|s| s.name == name)
+            {
+                context.push_str(&format!(
+                    "\n\n<skill name=\"{}\">\n{}\n</skill>\nSiga as instruções desta skill.",
+                    sk.name,
+                    skills::load(&sk)
+                ));
+            }
+        }
         for word in text.split_whitespace() {
             if let Some(rel) = word.strip_prefix('@') {
                 let rel = rel.trim_end_matches([',', '.', ';', ':', '?', '!']);
@@ -762,7 +1037,8 @@ impl App {
             AgentMode::Debug => &pr.debug,
         };
         format!(
-            "{base}\n\nPasta de trabalho: {}\nSistema: {}\nData de hoje: {}",
+            "{base}{}\n\nPasta de trabalho: {}\nSistema: {}\nData de hoje: {}",
+            self.ext_prompt(sid),
             self.session_dir(sid).display(),
             if cfg!(windows) {
                 "Windows (o terminal é o PowerShell)"
@@ -935,7 +1211,9 @@ impl App {
                         kind,
                     })
                     .collect();
-                if !m.commands.is_empty() && auto {
+                // ler uma skill nao muda nada: vai sem pedir aprovacao
+                let only_skills = m.commands.iter().all(|c| c.kind == "skill");
+                if !m.commands.is_empty() && (auto || only_skills) {
                     run_now = Some(idx);
                 }
             }
@@ -974,11 +1252,29 @@ impl App {
         }
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
+        let reg = self.mcp.clone();
+        let sk = self.session_skills(sid);
+        // skills ja lidas nesta conversa: pedir de novo so faz o agente andar em circulo
+        let read: Vec<String> = self
+            .st
+            .session(sid)
+            .map(|s| {
+                s.messages
+                    .iter()
+                    .skip(s.context_start)
+                    .filter(|m| m.role == Role::Tool)
+                    .flat_map(|m| m.content.lines())
+                    .filter_map(|l| l.strip_prefix("[skill ").and_then(|r| r.strip_suffix(']')))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
         std::thread::spawn(move || {
             for (i, kind, cmd) in todo {
                 let tx2 = tx.clone();
                 // uma falha inesperada vira texto de erro, para o agente nunca ficar parado
-                let run = std::panic::AssertUnwindSafe(|| match kind.as_str() {
+                let run = std::panic::AssertUnwindSafe(|| {
+                    match kind.as_str() {
                     "web" => {
                         // a pagina tambem aparece no painel Navegador da sessao
                         let url = tools::normalize_url(&cmd);
@@ -1000,7 +1296,25 @@ impl App {
                     }
                     "busca" => tools::web_search(&cmd),
                     "arquivo" => tools::write_file(&dir, &cmd),
+                    "mcp" => mcp::call(&reg, &cmd),
+                    "skill" => match sk.iter().find(|s| s.name == cmd.trim()) {
+                        Some(s) if read.contains(&s.name) => format!(
+                            "Você já leu a skill {} (as instruções estão mais acima). Não peça de novo: faça agora o pedido do usuário seguindo essas instruções.",
+                            s.name
+                        ),
+                        Some(s) => skills::load(s),
+                        None => format!(
+                            "Não achei a skill {}. Disponíveis: {}.",
+                            cmd.trim(),
+                            if sk.is_empty() {
+                                "nenhuma".to_string()
+                            } else {
+                                sk.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+                            }
+                        ),
+                    },
                     _ => tools::run_command(&cmd, &dir),
+                }
                 });
                 let out = std::panic::catch_unwind(run)
                     .unwrap_or_else(|_| "Deu um erro inesperado ao fazer este passo.".to_string());
@@ -1036,6 +1350,13 @@ impl App {
                                     "arquivo" => {
                                         format!("[arquivo {}]", c.cmd.lines().next().unwrap_or(""))
                                     }
+                                    "mcp" => {
+                                        format!(
+                                            "[ferramenta {}]",
+                                            c.cmd.lines().next().unwrap_or("")
+                                        )
+                                    }
+                                    "skill" => format!("[skill {}]", c.cmd),
                                     _ => format!("$ {}", c.cmd),
                                 };
                                 r.push_str(&format!(
@@ -1219,6 +1540,61 @@ impl App {
                     }
                     Err(e) => self.catalog_note = format!("Não consegui listar as IAs: {e}"),
                 },
+                Bg::Mcp { name, cfg, result } => {
+                    if self.mcp_cfgs.get(&name) == Some(&cfg) {
+                        match result {
+                            Ok(c) => {
+                                let tools = c
+                                    .tools
+                                    .iter()
+                                    .map(|t| (t.name.clone(), t.description.clone()))
+                                    .collect();
+                                self.mcp_status.insert(name.clone(), McpState::Ready(tools));
+                                if let Ok(mut r) = self.mcp.lock() {
+                                    r.insert(name, Arc::new(c));
+                                }
+                            }
+                            Err(e) => {
+                                self.mcp_status.insert(name, McpState::Failed(e));
+                            }
+                        }
+                    } else if let Ok(c) = result {
+                        std::thread::spawn(move || drop(c)); // mudou enquanto ligava
+                    }
+                }
+                Bg::Update { manual, result } => match result {
+                    Ok(Some(v)) => {
+                        self.notify(format!(
+                            "A versão {v} foi instalada. Reinicie o app para usar."
+                        ));
+                        self.upd = UpdState::Ready(v);
+                    }
+                    Ok(None) => {
+                        if manual {
+                            self.notify("Você já está na última versão.");
+                        }
+                        self.upd = UpdState::Current;
+                    }
+                    Err(e) => {
+                        if manual {
+                            self.notify(format!("Não consegui atualizar: {e}"));
+                        }
+                        self.upd = UpdState::Failed(e);
+                    }
+                },
+                Bg::PluginInstalled(r) => {
+                    self.plugin_busy = false;
+                    match r {
+                        Ok(name) => {
+                            self.plugin_note.clear();
+                            self.plugin_url.clear();
+                            self.notify(format!("Plugin {name} instalado"));
+                            self.refresh_ext();
+                            self.sync_mcp();
+                        }
+                        Err(e) => self.plugin_note = e,
+                    }
+                }
                 Bg::Models { provider, result } => match result {
                     Ok(list) => {
                         self.model_status
@@ -1367,6 +1743,21 @@ impl App {
                     strong(15.0),
                     p.text_strong,
                 );
+                if let UpdState::Ready(v) = self.upd.clone() {
+                    let r = Rect::from_min_size(
+                        pos2(rect.right() - 168.0 - 214.0, rect.top() + 12.0),
+                        vec2(200.0, 34.0),
+                    );
+                    let resp = ui.put(r, |ui: &mut egui::Ui| {
+                        theme::primary_button(ui, p, "Reiniciar para atualizar", true)
+                    });
+                    if resp
+                        .on_hover_text(format!("A versão {v} já foi baixada"))
+                        .clicked()
+                    {
+                        self.restart_now();
+                    }
+                }
                 let buttons = [
                     (ic::CLOSE, 0),
                     (if maximized { ic::RESTORE } else { ic::MAX }, 1),
@@ -3113,10 +3504,12 @@ impl App {
                 let mut file_path = String::new();
                 if let Some((kind, text)) = &block {
                     lang = kind.clone();
-                    if kind == "arquivo" {
+                    if kind == "arquivo" || kind == "mcp" {
                         let (path, content) = text.split_once('\n').unwrap_or((text, ""));
                         file_path = path.to_string();
                         code = content.to_string();
+                    } else if kind == "skill" {
+                        file_path = text.clone();
                     }
                 }
                 // liga o bloco ao comando extraido (na mesma ordem, mesmo tipo e texto)
@@ -3143,6 +3536,8 @@ impl App {
                                 (true, "web") => "Abrir página".to_string(),
                                 (true, "busca") => "Pesquisar na web".to_string(),
                                 (true, "arquivo") => format!("Criar arquivo · {file_path}"),
+                                (true, "mcp") => format!("Ferramenta MCP · {file_path}"),
+                                (true, "skill") => format!("Ler a skill · {file_path}"),
                                 (true, _) => "Comando".to_string(),
                                 (false, "") => "código".into(),
                                 _ => lang.clone(),
@@ -3174,8 +3569,12 @@ impl App {
                                         if ui
                                             .add(
                                                 egui::Button::new(
-                                                    egui::RichText::new("Rodar")
-                                                        .color(p.accent_text),
+                                                    egui::RichText::new(if c.kind == "mcp" {
+                                                        "Usar"
+                                                    } else {
+                                                        "Rodar"
+                                                    })
+                                                    .color(p.accent_text),
                                                 )
                                                 .fill(p.accent),
                                             )
@@ -3291,7 +3690,10 @@ impl App {
                 .sessions
                 .iter()
                 .any(|s| self.has_open_commands(s.id));
+        let connecting = self.mcp_status.values().any(|s| *s == McpState::Connecting)
+            || self.upd == UpdState::Checking;
         let waiting = (self.catalog.is_empty() && self.engine.error.is_empty() && now < 20.0)
+            || (connecting && now < 90.0)
             || (busy && now < 600.0);
         if self.frames >= 120 && !waiting && !self.shot_requested {
             self.shot_requested = true;
@@ -3360,6 +3762,14 @@ impl eframe::App for App {
             } else {
                 self.pending_run = None;
             }
+        }
+        let now = ctx.input(|i| i.time);
+        if self.shot.is_none()
+            && self.st.auto_update
+            && update::possible()
+            && now - self.last_upd_check > 6.0 * 3600.0
+        {
+            self.check_update(false);
         }
         self.shortcuts(ctx);
         if ctx.input(|i| !i.events.is_empty()) {
@@ -3445,5 +3855,12 @@ impl eframe::App for App {
         if self.shot.is_none() {
             self.st.save();
         }
+        // desliga os servidores MCP que o app abriu
+        let all: Vec<Arc<mcp::Client>> = self
+            .mcp
+            .lock()
+            .map(|mut r| r.drain().map(|(_, c)| c).collect())
+            .unwrap_or_default();
+        drop(all);
     }
 }

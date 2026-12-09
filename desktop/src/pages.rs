@@ -1,5 +1,5 @@
 //! Telas inteiras: Busca, Salvos e Configuracoes.
-use crate::app::{App, Section, View};
+use crate::app::{App, McpState, Section, UpdState, View};
 use crate::engine;
 use crate::model::*;
 use crate::theme::{self, Palette};
@@ -235,13 +235,21 @@ impl App {
                 .color(p.text_strong),
         );
         nav_ui.add_space(14.0);
-        let groups: [(&str, &[(Section, &str)]); 3] = [
+        let groups: [(&str, &[(Section, &str)]); 4] = [
             (
                 "IA",
                 &[
                     (Section::LocalServer, "Motor do Open-LLMs"),
                     (Section::Providers, "Provedores de IA"),
                     (Section::Agents, "Agente"),
+                ],
+            ),
+            (
+                "Extensões",
+                &[
+                    (Section::Mcp, "Servidores MCP"),
+                    (Section::Skills, "Skills"),
+                    (Section::Plugins, "Plugins"),
                 ],
             ),
             (
@@ -292,6 +300,9 @@ impl App {
                             Section::Shortcuts => self.s_shortcuts(ui, p),
                             Section::Cleanup => self.s_cleanup(ui, p),
                             Section::About => self.s_about(ui, p),
+                            Section::Mcp => self.s_mcp(ui, p),
+                            Section::Skills => self.s_skills(ui, p),
+                            Section::Plugins => self.s_plugins(ui, p),
                         }
                     });
             });
@@ -609,6 +620,7 @@ impl App {
                             "Resumir a conversa para liberar espaço (também /smol e /condense)",
                         ),
                         ("@caminho", "Citar um arquivo: o conteúdo vai para o agente"),
+                        ("/nome-da-skill", "Usar uma skill nesta mensagem"),
                     ] {
                         ui.label(RichText::new(k).font(theme::mono(13.0)));
                         ui.label(d);
@@ -686,6 +698,8 @@ impl App {
             }
         });
         ui.add_space(16.0);
+        self.updates_card(ui, p);
+        ui.add_space(16.0);
         card(p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             Self::card_title(ui, p, "Créditos");
@@ -698,6 +712,7 @@ impl App {
                 ("serde e serde_json", "guardar e ler os dados", "MIT ou Apache 2.0"),
                 ("image", "a logo e as capturas de tela", "MIT ou Apache 2.0"),
                 ("chrono", "datas e horas", "MIT ou Apache 2.0"),
+                ("sha2", "conferir as atualizações baixadas", "MIT ou Apache 2.0"),
                 ("dirs", "achar as pastas do sistema", "MIT ou Apache 2.0"),
                 #[cfg(windows)]
                 ("Segoe UI e Segoe Fluent Icons", "letras e ícones (do próprio Windows, não vêm no app)", "Microsoft"),
@@ -882,4 +897,622 @@ fn nav_item(ui: &mut egui::Ui, p: &Palette, label: &str, selected: bool) -> bool
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
+}
+
+/// Nome de servidor MCP sem espacos nem barra (a barra separa servidor/ferramenta).
+fn server_name(s: &str) -> String {
+    s.trim()
+        .chars()
+        .map(|c| {
+            if c.is_whitespace() || c == '/' {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+impl App {
+    fn s_mcp(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        Self::head(
+            ui,
+            p,
+            "Servidores MCP",
+            "Ferramentas de outros programas para o agente usar: um programa deste PC ou um endereço na internet.",
+        );
+        let all = self.mcp_all();
+        let mut toggle = None;
+        let mut reconnect = None;
+        let mut edit = None;
+        let mut remove = None;
+        if all.is_empty() {
+            card(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Nenhum servidor ainda.").color(p.text_strong).strong());
+                ui.add(egui::Label::new(RichText::new("Adicione um embaixo, ou instale um plugin que já traga servidores. Quando um servidor está ligado, o agente vê as ferramentas dele e pode usá-las com a sua aprovação.").color(p.muted).size(13.0)).wrap());
+            });
+            ui.add_space(12.0);
+        }
+        for s in &all {
+            card(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    if s.plugin.is_empty() {
+                        let mut on = s.enabled;
+                        if ui
+                            .checkbox(&mut on, "")
+                            .on_hover_text("Ligar ou desligar")
+                            .changed()
+                        {
+                            toggle = Some((s.name.clone(), on));
+                        }
+                    }
+                    ui.label(
+                        RichText::new(&s.name)
+                            .font(theme::strong(15.0))
+                            .color(p.text_strong),
+                    );
+                    if !s.plugin.is_empty() {
+                        theme::badge(
+                            ui,
+                            &format!("PLUGIN {}", s.plugin.to_uppercase()),
+                            p.primary_ink,
+                            p.primary_subtle,
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        match self.mcp_status.get(&s.name) {
+                            Some(McpState::Ready(_)) => {
+                                theme::badge(ui, "LIGADO", p.ok_ink, p.ok_subtle)
+                            }
+                            Some(McpState::Connecting) => {
+                                theme::badge(ui, "LIGANDO", p.warn_ink, p.warn_subtle)
+                            }
+                            Some(McpState::Failed(_)) => {
+                                theme::badge(ui, "ERRO", p.danger_ink, p.danger_subtle)
+                            }
+                            None => theme::badge(ui, "DESLIGADO", p.muted, p.chip),
+                        };
+                    });
+                });
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(s.display())
+                            .font(theme::mono(12.5))
+                            .color(p.text),
+                    )
+                    .wrap(),
+                );
+                let n = crate::mcp::env_pairs(&s.env).len();
+                if n > 0 {
+                    let what = match (s.is_http(), n == 1) {
+                        (true, true) => "cabeçalho",
+                        (true, false) => "cabeçalhos",
+                        (false, true) => "variável",
+                        (false, false) => "variáveis",
+                    };
+                    ui.label(
+                        RichText::new(format!("{n} {what} (os valores ficam escondidos)"))
+                            .color(p.text3)
+                            .size(12.5),
+                    );
+                }
+                match self.mcp_status.get(&s.name) {
+                    Some(McpState::Ready(tools)) => {
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!(
+                                "{} ferramenta{}",
+                                tools.len(),
+                                if tools.len() == 1 { "" } else { "s" }
+                            ))
+                            .color(p.ok_ink)
+                            .size(13.0),
+                        )
+                        .id_salt(("mcp-tools", &s.name))
+                        .show(ui, |ui| {
+                            for (t, d) in tools {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(t)
+                                            .font(theme::mono(12.5))
+                                            .color(p.text_strong),
+                                    );
+                                    if !d.is_empty() {
+                                        let d: String = d.chars().take(160).collect();
+                                        ui.label(RichText::new(d).color(p.muted).size(12.5));
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    Some(McpState::Connecting) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new("Ligando… (na primeira vez pode baixar o programa)")
+                                    .color(p.muted)
+                                    .size(12.5),
+                            );
+                        });
+                    }
+                    Some(McpState::Failed(e)) => {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("Não ligou: {e}"))
+                                    .color(p.danger_ink)
+                                    .size(12.5),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    None => {}
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if s.enabled && ui.small_button("Religar").clicked() {
+                        reconnect = Some(s.name.clone());
+                    }
+                    if s.plugin.is_empty() {
+                        if ui.small_button("Editar").clicked() {
+                            edit = Some(s.clone());
+                        }
+                        if ui.small_button("Apagar").clicked() {
+                            remove = Some(s.name.clone());
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("Vem do plugin: ligue ou desligue em Plugins.")
+                                .color(p.text3)
+                                .size(12.5),
+                        );
+                    }
+                });
+            });
+            ui.add_space(12.0);
+        }
+        if let Some((name, on)) = toggle {
+            if let Some(s) = self.st.mcp_servers.iter_mut().find(|s| s.name == name) {
+                s.enabled = on;
+            }
+            self.dirty_save();
+            self.sync_mcp();
+        }
+        if let Some(n) = reconnect {
+            self.reconnect_mcp(&n);
+        }
+        if let Some(s) = edit {
+            self.mcp_form = crate::app::McpForm {
+                name: s.name.clone(),
+                command: s.command.clone(),
+                env: s.env.clone(),
+                editing: Some(s.name),
+                error: String::new(),
+            };
+        }
+        if let Some(n) = remove {
+            self.st.mcp_servers.retain(|s| s.name != n);
+            self.dirty_save();
+            self.sync_mcp();
+            self.notify(format!("Servidor {n} apagado"));
+        }
+        self.mcp_form_card(ui, p);
+    }
+
+    fn mcp_form_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let editing = self.mcp_form.editing.clone();
+        let mut save = false;
+        let mut cancel = false;
+        card(p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            Self::card_title(ui, p, if editing.is_some() { "Editar servidor" } else { "Adicionar servidor" });
+            let w = (ui.available_width() - 150.0).clamp(160.0, 520.0);
+            let f = &mut self.mcp_form;
+            egui::Grid::new("mcp-form").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                ui.label("Nome");
+                ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(w).hint_text("arquivos"));
+                ui.end_row();
+                ui.label("Comando ou endereço");
+                ui.add(egui::TextEdit::singleline(&mut f.command).desired_width(w).font(theme::mono(13.0)).hint_text("npx -y @modelcontextprotocol/server-filesystem C:\\pasta"));
+                ui.end_row();
+                ui.label("Variáveis");
+                ui.add(egui::TextEdit::multiline(&mut f.env).desired_width(w).desired_rows(2).font(theme::mono(13.0)).hint_text("NOME=valor, uma por linha (opcional)"));
+                ui.end_row();
+            });
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new("Um programa deste PC fala com o app pelo terminal; um endereço http(s) fala pela internet, e aí as variáveis viram cabeçalhos (ex.: Authorization: Bearer sua-chave). Tudo fica guardado só neste PC.").color(p.text3).size(12.5)).wrap());
+            if !f.error.is_empty() {
+                ui.label(RichText::new(&f.error).color(p.danger_ink).size(12.5));
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if theme::primary_button(ui, p, if editing.is_some() { "Salvar e religar" } else { "Adicionar e ligar" }, true).clicked() {
+                    save = true;
+                }
+                if editing.is_some() && theme::ghost_button(ui, p, "Cancelar", true).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel {
+            self.mcp_form = Default::default();
+        }
+        if save {
+            let name = server_name(&self.mcp_form.name);
+            let command = self.mcp_form.command.trim().to_string();
+            let taken = self
+                .mcp_all()
+                .iter()
+                .any(|s| s.name == name && Some(&s.name) != editing.as_ref());
+            self.mcp_form.error = if name.is_empty() {
+                "Dê um nome ao servidor.".into()
+            } else if command.is_empty() {
+                "Falta o comando ou o endereço.".into()
+            } else if taken {
+                format!("Já existe um servidor chamado {name}.")
+            } else {
+                String::new()
+            };
+            if self.mcp_form.error.is_empty() {
+                let mut cfg = crate::mcp::ServerCfg::new(&name, &command);
+                cfg.env = self.mcp_form.env.trim().to_string();
+                match &editing {
+                    Some(old) => {
+                        if let Some(s) = self.st.mcp_servers.iter_mut().find(|s| &s.name == old) {
+                            *s = cfg;
+                        }
+                        self.drop_mcp_pub(old);
+                    }
+                    None => self.st.mcp_servers.push(cfg),
+                }
+                self.mcp_form = Default::default();
+                self.dirty_save();
+                self.sync_mcp();
+            }
+        }
+    }
+
+    fn s_skills(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        Self::head(
+            ui,
+            p,
+            "Skills",
+            "Instruções prontas que o agente lê quando a tarefa pede. Cada skill é uma pasta com um arquivo SKILL.md.",
+        );
+        if self.ctx.input(|i| i.time) - self.ext_scanned > 2.0 {
+            self.refresh_ext();
+        }
+        let mut toggle = None;
+        let mut open = None;
+        card(p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if self.skills.is_empty() {
+                ui.label(RichText::new("Nenhuma skill ainda.").color(p.text_strong).strong());
+                ui.add(egui::Label::new(RichText::new("Crie uma embaixo, importe uma pasta ou instale um plugin que traga skills.").color(p.muted).size(13.0)).wrap());
+            }
+            for (i, s) in self.skills.iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                }
+                ui.horizontal(|ui| {
+                    let mut on = !self.st.skills_off.contains(&s.name);
+                    if ui.checkbox(&mut on, "").on_hover_text("Ligar ou desligar").changed() {
+                        toggle = Some((s.name.clone(), on));
+                    }
+                    ui.label(RichText::new(&s.name).font(theme::strong(14.5)).color(p.text_strong));
+                    theme::badge(ui, &s.origin.to_uppercase(), p.primary_ink, p.primary_subtle);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Abrir pasta").clicked() {
+                            open = Some(s.dir.clone());
+                        }
+                    });
+                });
+                if !s.description.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(&s.description).color(p.muted).size(13.0)).wrap());
+                }
+            }
+        });
+        if let Some((name, on)) = toggle {
+            self.st.skills_off.retain(|n| n != &name);
+            if !on {
+                self.st.skills_off.push(name);
+            }
+            self.dirty_save();
+        }
+        if let Some(d) = open {
+            tools::open_external(&d.display().to_string());
+        }
+        ui.add_space(16.0);
+        let mut create = false;
+        let mut import = false;
+        let mut open_dir = false;
+        card(p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            Self::card_title(ui, p, "Nova skill");
+            ui.horizontal_wrapped(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut self.new_skill).desired_width(220.0).hint_text("nome da skill"));
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let ok = !self.new_skill.trim().is_empty();
+                if theme::primary_button(ui, p, "Criar", ok).clicked() || (enter && ok) {
+                    create = true;
+                }
+                if theme::ghost_button(ui, p, "Importar uma pasta…", true).clicked() {
+                    import = true;
+                }
+                if theme::ghost_button(ui, p, "Abrir a pasta das skills", true).clicked() {
+                    open_dir = true;
+                }
+            });
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new("Também valem as skills da pasta .open-llms/skills de cada projeto. No chat, escreva /nome-da-skill no começo da mensagem para usar uma de propósito.").color(p.text3).size(12.5)).wrap());
+        });
+        if create {
+            match crate::skills::create(&self.new_skill) {
+                Ok(d) => {
+                    self.new_skill.clear();
+                    tools::open_external(&d.join("SKILL.md").display().to_string());
+                    self.notify("Skill criada: preencha o SKILL.md que abriu");
+                    self.refresh_ext();
+                }
+                Err(e) => self.notify(format!("Não consegui criar: {e}")),
+            }
+        }
+        if import {
+            if let Some(d) = rfd::FileDialog::new()
+                .set_title("Pasta da skill (com SKILL.md)")
+                .pick_folder()
+            {
+                match crate::skills::import(&d) {
+                    Ok(n) => {
+                        self.notify(format!("Skill {n} importada"));
+                        self.refresh_ext();
+                    }
+                    Err(e) => self.notify(e),
+                }
+            }
+        }
+        if open_dir {
+            let d = crate::skills::user_dir();
+            let _ = std::fs::create_dir_all(&d);
+            tools::open_external(&d.display().to_string());
+        }
+    }
+
+    fn s_plugins(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        Self::head(
+            ui,
+            p,
+            "Plugins",
+            "Pacotes que juntam skills e servidores MCP. Instale de um repositório Git ou de uma pasta.",
+        );
+        if self.ctx.input(|i| i.time) - self.ext_scanned > 2.0 {
+            self.refresh_ext();
+        }
+        let mut from_git = false;
+        let mut from_folder = false;
+        card(p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            Self::card_title(ui, p, "Instalar");
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.plugin_url)
+                        .desired_width((ui.available_width() - 150.0).clamp(200.0, 420.0))
+                        .hint_text("https://github.com/pessoa/plugin"),
+                );
+                if self.plugin_busy {
+                    ui.spinner();
+                    ui.label(RichText::new("Baixando…").color(p.muted));
+                } else if theme::primary_button(
+                    ui,
+                    p,
+                    "Instalar do Git",
+                    !self.plugin_url.trim().is_empty(),
+                )
+                .clicked()
+                {
+                    from_git = true;
+                }
+            });
+            ui.add_space(6.0);
+            if theme::ghost_button(ui, p, "Instalar de uma pasta…", !self.plugin_busy).clicked() {
+                from_folder = true;
+            }
+            if !self.plugin_note.is_empty() {
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&self.plugin_note)
+                            .color(p.danger_ink)
+                            .size(12.5),
+                    )
+                    .wrap(),
+                );
+            }
+        });
+        if from_git {
+            self.plugin_busy = true;
+            self.plugin_note.clear();
+            let url = self.plugin_url.clone();
+            let tx = self.tx.clone();
+            let ctx = self.ctx.clone();
+            std::thread::spawn(move || {
+                let r = crate::plugins::install_git(&url);
+                let _ = tx.send(crate::app::Bg::PluginInstalled(r));
+                ctx.request_repaint();
+            });
+        }
+        if from_folder {
+            if let Some(d) = rfd::FileDialog::new()
+                .set_title("Pasta do plugin")
+                .pick_folder()
+            {
+                let r = crate::plugins::install_folder(&d);
+                let _ = self.tx.send(crate::app::Bg::PluginInstalled(r));
+            }
+        }
+        ui.add_space(16.0);
+        let mut toggle = None;
+        let mut remove = None;
+        let mut open = None;
+        if self.plugins.is_empty() {
+            card(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Nenhum plugin instalado.").color(p.text_strong).strong());
+                ui.add(egui::Label::new(RichText::new("Um plugin é uma pasta com um plugin.json, uma pasta skills/ e, se quiser, servidores MCP:").color(p.muted).size(13.0)).wrap());
+                ui.add_space(4.0);
+                ui.label(RichText::new("{\n  \"name\": \"meu-plugin\",\n  \"version\": \"1.0\",\n  \"description\": \"O que ele faz\",\n  \"mcpServers\": {\n    \"notas\": { \"command\": \"node\", \"args\": [\"${PLUGIN_DIR}/servidor.js\"] }\n  }\n}").font(theme::mono(12.5)).color(p.text));
+            });
+        }
+        for pl in &self.plugins {
+            card(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let mut on = pl.enabled;
+                    if ui
+                        .checkbox(&mut on, "")
+                        .on_hover_text("Ligar ou desligar")
+                        .changed()
+                    {
+                        toggle = Some((pl.id.clone(), on));
+                    }
+                    ui.label(
+                        RichText::new(&pl.name)
+                            .font(theme::strong(15.0))
+                            .color(p.text_strong),
+                    );
+                    if !pl.version.is_empty() {
+                        ui.label(
+                            RichText::new(format!("v{}", pl.version.trim_start_matches('v')))
+                                .color(p.text3)
+                                .size(12.5),
+                        );
+                    }
+                });
+                if !pl.description.is_empty() {
+                    ui.add(
+                        egui::Label::new(RichText::new(&pl.description).color(p.muted).size(13.0))
+                            .wrap(),
+                    );
+                }
+                let mut sk = Vec::new();
+                crate::skills::scan(&pl.skills_dir, "", &mut sk);
+                ui.label(
+                    RichText::new(format!(
+                        "{} skill{} · {} servidor{} MCP",
+                        sk.len(),
+                        if sk.len() == 1 { "" } else { "s" },
+                        pl.servers.len(),
+                        if pl.servers.len() == 1 { "" } else { "es" }
+                    ))
+                    .color(p.text3)
+                    .size(12.5),
+                );
+                if !pl.error.is_empty() {
+                    ui.add(
+                        egui::Label::new(RichText::new(&pl.error).color(p.danger_ink).size(12.5))
+                            .wrap(),
+                    );
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.small_button("Abrir pasta").clicked() {
+                        open = Some(pl.dir.clone());
+                    }
+                    let confirming = self.confirm_remove.as_deref() == Some(pl.id.as_str());
+                    if ui
+                        .small_button(if confirming {
+                            "Confirmar: remover"
+                        } else {
+                            "Remover"
+                        })
+                        .clicked()
+                    {
+                        remove = Some((pl.id.clone(), confirming));
+                    }
+                    if confirming {
+                        ui.label(
+                            RichText::new("Apaga a cópia do plugin neste PC.")
+                                .color(p.danger_ink)
+                                .size(12.5),
+                        );
+                    }
+                });
+            });
+            ui.add_space(12.0);
+        }
+        if let Some((id, on)) = toggle {
+            self.st.plugins_off.retain(|n| n != &id);
+            if !on {
+                self.st.plugins_off.push(id);
+            }
+            self.dirty_save();
+            self.refresh_ext();
+            self.sync_mcp();
+        }
+        if let Some(d) = open {
+            tools::open_external(&d.display().to_string());
+        }
+        if let Some((id, confirmed)) = remove {
+            if confirmed {
+                self.confirm_remove = None;
+                match crate::plugins::remove(&id) {
+                    Ok(()) => {
+                        self.st.plugins_off.retain(|n| n != &id);
+                        self.notify("Plugin removido");
+                        self.refresh_ext();
+                        self.sync_mcp();
+                    }
+                    Err(e) => self.notify(e),
+                }
+            } else {
+                self.confirm_remove = Some(id);
+            }
+        }
+    }
+
+    fn updates_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let mut check = false;
+        let mut restart = false;
+        card(p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            Self::card_title(ui, p, "Atualizações");
+            if !crate::update::possible() {
+                ui.add(egui::Label::new(RichText::new("Esta cópia foi compilada a mão, então não se atualiza sozinha. As versões publicadas (uma a cada mudança no código) se atualizam.").color(p.muted).size(13.0)).wrap());
+                return;
+            }
+            ui.checkbox(&mut self.st.auto_update, "Atualizar sozinho (confere ao abrir e a cada 6 horas)");
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| match &self.upd {
+                UpdState::Ready(v) => {
+                    if theme::primary_button(ui, p, "Reiniciar agora", true).clicked() {
+                        restart = true;
+                    }
+                    ui.label(RichText::new(format!("A versão {v} já foi baixada e vale quando o app abrir de novo.")).color(p.ok_ink).size(13.0));
+                }
+                UpdState::Checking => {
+                    ui.spinner();
+                    ui.label(RichText::new("Procurando e baixando…").color(p.muted).size(13.0));
+                }
+                st => {
+                    if theme::ghost_button(ui, p, "Procurar agora", true).clicked() {
+                        check = true;
+                    }
+                    let (t, c) = match st {
+                        UpdState::Current => ("Você está na última versão.".to_string(), p.muted),
+                        UpdState::Failed(e) => (format!("Não deu da última vez: {e}"), p.danger_ink),
+                        _ => (String::new(), p.muted),
+                    };
+                    ui.label(RichText::new(t).color(c).size(13.0));
+                }
+            });
+        });
+        if check {
+            self.check_update(true);
+        }
+        if restart {
+            self.restart_now();
+        }
+    }
 }
