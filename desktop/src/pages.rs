@@ -708,35 +708,285 @@ impl App {
         ui.add_space(16.0);
         self.updates_card(ui, p);
         ui.add_space(16.0);
+        self.credits_card(ui, p);
+    }
+
+    /// Os projetos abertos que o app usa: um cartao por projeto, que abre a
+    /// pagina dele; o motor das IAs vem em destaque.
+    fn credits_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        struct Part {
+            name: &'static str,
+            what: &'static str,
+            lic: &'static str,
+            url: &'static str,
+        }
+        const fn part(
+            name: &'static str,
+            what: &'static str,
+            lic: &'static str,
+            url: &'static str,
+        ) -> Part {
+            Part {
+                name,
+                what,
+                lic,
+                url,
+            }
+        }
+        let engine = part(
+            "llama.cpp",
+            "O motor que roda as IAs no seu PC, no formato GGUF.",
+            "MIT",
+            "https://github.com/ggml-org/llama.cpp",
+        );
+        let parts = [
+            part(
+                "egui e eframe",
+                "A interface da janela",
+                "MIT ou Apache 2.0",
+                "https://github.com/emilk/egui",
+            ),
+            part(
+                "rfd",
+                "As janelas de abrir arquivo e pasta",
+                "MIT",
+                "https://github.com/PolyMeilex/rfd",
+            ),
+            part(
+                "ureq",
+                "As conversas com servidores e sites",
+                "MIT ou Apache 2.0",
+                "https://github.com/algesten/ureq",
+            ),
+            part(
+                "serde e serde_json",
+                "Guardar e ler os dados",
+                "MIT ou Apache 2.0",
+                "https://github.com/serde-rs/serde",
+            ),
+            part(
+                "image",
+                "A logo e as capturas de tela",
+                "MIT ou Apache 2.0",
+                "https://github.com/image-rs/image",
+            ),
+            part(
+                "chrono",
+                "Datas e horas",
+                "MIT ou Apache 2.0",
+                "https://github.com/chronotope/chrono",
+            ),
+            part(
+                "sha2",
+                "Conferir as atualizações baixadas",
+                "MIT ou Apache 2.0",
+                "https://github.com/RustCrypto/hashes",
+            ),
+            part(
+                "getrandom",
+                "Números aleatórios seguros para os logins",
+                "MIT ou Apache 2.0",
+                "https://github.com/rust-random/getrandom",
+            ),
+            part(
+                "dirs",
+                "Achar as pastas do sistema",
+                "MIT ou Apache 2.0",
+                "https://github.com/dirs-dev/dirs-rs",
+            ),
+            #[cfg(windows)]
+            part(
+                "Segoe UI e Segoe Fluent Icons",
+                "Letras e ícones do Windows (não vêm no app)",
+                "Microsoft",
+                "",
+            ),
+            #[cfg(not(windows))]
+            part(
+                "Phosphor Icons",
+                "Os ícones",
+                "MIT",
+                "https://phosphoricons.com",
+            ),
+        ];
+        // o texto de um cartao, ja quebrado na largura: (nome, licenca, descricao)
+        // a licenca cabe ao lado do nome, numa linha so?
+        let fits = |ui: &egui::Ui, it: &Part, w: f32, main: bool| {
+            let font = theme::strong(if main { 17.0 } else { 14.5 });
+            let n = ui
+                .painter()
+                .layout_no_wrap(it.name.to_string(), font, p.text)
+                .size()
+                .x;
+            let l = ui
+                .painter()
+                .layout_no_wrap(it.lic.to_string(), theme::strong(11.0), p.text)
+                .size()
+                .x;
+            n + 26.0 + l + 16.0 <= w - 32.0
+        };
+        let texts = |ui: &egui::Ui, it: &Part, w: f32, main: bool, side: bool| {
+            let lic = ui.painter().layout_no_wrap(
+                it.lic.to_string(),
+                theme::strong(11.0),
+                if main { p.primary_ink } else { p.muted },
+            );
+            let inner_w = w - 32.0;
+            let font = theme::strong(if main { 17.0 } else { 14.5 });
+            let name = ui.painter().layout(
+                it.name.to_string(),
+                font,
+                p.text_strong,
+                if side { inner_w } else { inner_w - 22.0 },
+            );
+            let what = ui.painter().layout(
+                it.what.to_string(),
+                theme::body(if main { 13.5 } else { 12.5 }),
+                if main { p.text } else { p.muted },
+                inner_w,
+            );
+            (name, lic, what, side)
+        };
+        let tile_h = |ui: &egui::Ui, it: &Part, w: f32, main: bool, side: bool| {
+            let (name, lic, what, side) = texts(ui, it, w, main, side);
+            let below = if side { 0.0 } else { 10.0 + lic.size().y + 6.0 };
+            (14.0 + name.size().y + 6.0 + what.size().y + below + 14.0).ceil()
+        };
+        // um cartao de projeto; devolve se foi clicado
+        let tile = |ui: &mut egui::Ui, it: &Part, w: f32, h: f32, main: bool, side: bool| -> bool {
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+            let link = !it.url.is_empty();
+            let hov =
+                ui.ctx()
+                    .animate_bool_with_time(resp.id.with("hov"), link && resp.hovered(), 0.15);
+            let painter = ui.painter_at(rect.expand(2.0));
+            let fill = if main {
+                p.primary_subtle
+            } else {
+                theme::lerp(p.chip, p.hover, hov)
+            };
+            let stroke = if main {
+                theme::lerp(p.primary.gamma_multiply(0.45), p.primary, hov)
+            } else {
+                theme::lerp(p.panel_border, p.border_strong, hov)
+            };
+            painter.rect_filled(rect, egui::CornerRadius::same(12), fill);
+            painter.rect_stroke(
+                rect,
+                egui::CornerRadius::same(12),
+                egui::Stroke::new(1.0_f32, stroke),
+                egui::StrokeKind::Inside,
+            );
+            let inner = rect.shrink2(egui::vec2(16.0, 14.0));
+            let (name, lic, what, side) = texts(ui, it, w, main, side);
+            let name_h = name.size().y;
+            let what_h = what.size().y;
+            // licenca: no canto, ou embaixo da descricao se nao couber ao lado do nome
+            let pill_size = egui::vec2(lic.size().x + 16.0, lic.size().y + 6.0);
+            let pill = if side {
+                egui::Rect::from_min_size(
+                    egui::pos2(inner.right() - pill_size.x, inner.top() - 1.0),
+                    pill_size,
+                )
+            } else {
+                egui::Rect::from_min_size(
+                    egui::pos2(inner.left(), inner.top() + name_h + 6.0 + what_h + 10.0),
+                    pill_size,
+                )
+            };
+            painter.rect_filled(
+                pill,
+                egui::CornerRadius::same(255),
+                if main {
+                    p.primary.gamma_multiply(0.18)
+                } else {
+                    theme::lerp(p.chip, p.text, 0.08)
+                },
+            );
+            if !main {
+                painter.rect_stroke(
+                    pill,
+                    egui::CornerRadius::same(255),
+                    egui::Stroke::new(1.0_f32, p.panel_border),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            painter.galley(pill.center() - lic.size() / 2.0, lic, p.muted);
+            // nome (e a setinha de link, ao lado da ultima linha do nome)
+            let last = name
+                .rows
+                .last()
+                .map(|r| (r.rect.width(), r.rect.center().y))
+                .unwrap_or((name.size().x, name_h / 2.0));
+            painter.galley(inner.left_top(), name, p.text_strong);
+            if link {
+                painter.text(
+                    egui::pos2(inner.left() + last.0 + 6.0, inner.top() + last.1),
+                    egui::Align2::LEFT_CENTER,
+                    "↗",
+                    theme::body(13.0),
+                    p.text3.gamma_multiply(0.4 + 0.6 * hov),
+                );
+            }
+            painter.galley(
+                egui::pos2(inner.left(), inner.top() + name_h + 6.0),
+                what,
+                p.muted,
+            );
+            if link {
+                resp.clone()
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(it.url);
+            }
+            link && resp.clicked()
+        };
+        let mut open = None;
         card(p).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            Self::card_title(ui, p, "Créditos");
-            // uma linha por peca, que quebra sozinha em janelas estreitas
-            for (name, what, lic) in [
-                ("llama.cpp", "roda as IAs no formato GGUF", "MIT"),
-                ("egui e eframe", "a interface da janela", "MIT ou Apache 2.0"),
-                ("rfd", "as janelas de abrir arquivo", "MIT"),
-                ("ureq", "as conversas com os servidores", "MIT ou Apache 2.0"),
-                ("serde e serde_json", "guardar e ler os dados", "MIT ou Apache 2.0"),
-                ("image", "a logo e as capturas de tela", "MIT ou Apache 2.0"),
-                ("chrono", "datas e horas", "MIT ou Apache 2.0"),
-                ("sha2", "conferir as atualizações baixadas", "MIT ou Apache 2.0"),
-                ("dirs", "achar as pastas do sistema", "MIT ou Apache 2.0"),
-                #[cfg(windows)]
-                ("Segoe UI e Segoe Fluent Icons", "letras e ícones (do próprio Windows, não vêm no app)", "Microsoft"),
-                #[cfg(not(windows))]
-                ("Phosphor Icons", "os ícones", "MIT"),
-            ] {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(name).color(p.text_strong).strong());
-                    ui.label(RichText::new(format!("· {lic}")).color(p.text3).size(12.5));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Créditos").font(theme::strong(15.0)).color(p.text_strong));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{} projetos abertos", parts.len() + 1)).color(p.text3).size(12.5));
                 });
-                ui.add(egui::Label::new(RichText::new(what).color(p.muted).size(13.0)).wrap());
-                ui.add_space(6.0);
+            });
+            ui.add_space(2.0);
+            ui.add(egui::Label::new(RichText::new("O Open-LLMs é feito em cima destes projetos. Obrigado a quem fez cada um. Clique para abrir a página do projeto.").color(p.muted).size(13.0)).wrap());
+            ui.add_space(14.0);
+            let full = ui.available_width();
+            let side = fits(ui, &engine, full, true);
+            let h = tile_h(ui, &engine, full, true, side);
+            if tile(ui, &engine, full, h, true, side) {
+                open = Some(engine.url);
             }
-            ui.add_space(6.0);
-            ui.label(RichText::new("Cada IA tem a licença do seu fabricante; ela aparece na página da IA no catálogo.").color(p.text3).size(12.5));
+            ui.add_space(10.0);
+            let gap = 10.0;
+            let cols = if full > 900.0 { 3 } else if full > 440.0 { 2 } else { 1 };
+            let w = ((full - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+            // a licenca fica no mesmo lugar em todos os cartoes da grade
+            let side = parts.iter().all(|it| fits(ui, it, w, false));
+            for row in parts.chunks(cols) {
+                // a linha fica da altura do cartao mais alto dela
+                let h = row.iter().map(|it| tile_h(ui, it, w, false, side)).fold(0.0, f32::max);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for it in row {
+                        if tile(ui, it, w, h, false, side) {
+                            open = Some(it.url);
+                        }
+                    }
+                });
+                ui.add_space(gap - ui.spacing().item_spacing.y);
+            }
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(RichText::new("Cada IA tem a licença do seu fabricante; ela aparece na página da IA no catálogo.").color(p.text3).size(12.5)).wrap());
         });
+        if let Some(u) = open {
+            tools::open_external(u);
+        }
+        // --fim: a pagina ja rolada ate aqui (para as capturas de tela)
+        if std::env::args().any(|a| a == "--fim") {
+            ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+        }
     }
 
     fn s_agents(&mut self, ui: &mut egui::Ui, p: &Palette) {
