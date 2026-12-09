@@ -226,6 +226,11 @@ const (
 	updFailed   = "falhou"   // nao conseguiu trocar
 )
 
+// updEvery e de quanto em quanto tempo o app aberto confere se saiu versao nova.
+var updEvery = 30 * time.Minute
+
+type updTickMsg struct{}
+
 func checkUpdate(current string) tea.Cmd {
 	return func() tea.Msg {
 		latest, err := update.Latest()
@@ -281,7 +286,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.state == updDownload {
 			cmds = append(cmds, installUpdate(msg.v))
 		}
+		if msg.state == updOK || msg.state == updOffline {
+			// o app pode ficar aberto por horas: confere de novo depois
+			cmds = append(cmds, tea.Tick(updEvery, func(time.Time) tea.Msg { return updTickMsg{} }))
+		}
 		m.refresh()
+	case updTickMsg:
+		cmds = append(cmds, checkUpdate(m.version))
 	case progressMsg:
 		if m.active < 0 {
 			break // carregamento ja falhou ou foi cancelado
