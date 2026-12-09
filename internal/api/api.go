@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/OpenWorld-lab/Open-LLMs/internal/backend"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
+	"github.com/OpenWorld-lab/Open-LLMs/internal/chat"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/memory"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
@@ -42,6 +44,14 @@ type Server struct {
 	motor  bool
 	cached []backend.Msg // conversa que o motor tem no cache
 	status string        // o que esta fazendo agora (para /v1/status)
+	steers map[string]*steer
+}
+
+// steer e um ajuste de comportamento medido numa IA: a diferenca entre o
+// pensamento medio dos exemplos do jeito A e do jeito B, na camada escolhida.
+type steer struct {
+	layer int
+	vec   []float32
 }
 
 func New(r runner.Runner, info sys.Info, version string) *Server {
@@ -91,6 +101,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("GET /v1/status", s.state)
 	mux.HandleFunc("POST /v1/chat/completions", s.chat)
+	mux.HandleFunc("POST /v1/ajuste", s.measure)
+	mux.HandleFunc("DELETE /v1/ajuste", s.dropSteer)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// so quem esta neste PC: um site aberto no navegador nao chega aqui
 		// trocando o nome do endereco (DNS rebinding)
@@ -171,6 +183,11 @@ type chatReq struct {
 	} `json:"messages"`
 	Extra struct {
 		Motor string `json:"motor"` // "proprio" ou "llama.cpp"; vazio: o proprio quando der
+		// Cerebro manda, a cada palavra, o que a IA fez por dentro
+		Cerebro bool `json:"cerebro"`
+		// Ajuste usa o ajuste de comportamento medido nesta IA, com esta
+		// forca (positiva puxa para o jeito A, negativa para o B)
+		Ajuste *float64 `json:"ajuste"`
 	} `json:"open_llms"`
 }
 
@@ -216,7 +233,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		t := text(m.Content)
 		switch m.Role {
 		case "system", "developer":
-			system = append(system, t)
+			if strings.TrimSpace(t) != "" {
+				system = append(system, t)
+			}
 		case "assistant":
 			hist = append(hist, backend.Msg{Role: "assistant", Content: t})
 		default: // user, tool
@@ -272,6 +291,32 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	s.status = "Respondendo"
 	s.mu.Unlock()
 
+	if sb, ok := be.(backend.Steerer); ok && req.Extra.Ajuste != nil {
+		s.mu.Lock()
+		st := s.steers[mo.ID]
+		s.mu.Unlock()
+		if st == nil {
+			out.fail(errors.New("esta IA ainda nao tem um ajuste medido: meca o ajuste de novo"))
+			return
+		}
+		v := make([][]float32, st.layer+1)
+		v[st.layer] = make([]float32, len(st.vec))
+		for i, x := range st.vec {
+			v[st.layer][i] = x * float32(*req.Extra.Ajuste)
+		}
+		sb.SetSteer(v)
+		defer sb.SetSteer(nil)
+		be.Reset() // a resposta nova nao pode usar o cache feito sem o ajuste
+		s.mu.Lock()
+		s.cached = nil
+		s.mu.Unlock()
+	}
+	if t, ok := be.(backend.Tracer); ok && req.Extra.Cerebro && req.Stream {
+		t.SetTrace(func(st chat.Step) {
+			out.chunk(map[string]any{}, nil, map[string]any{"open_llms": map[string]any{"cerebro": st}})
+		})
+		defer t.SetTrace(nil)
+	}
 	var answer strings.Builder
 	st, err := be.Send(r.Context(), hist, func(t string, thinking bool) {
 		if !thinking {
@@ -292,6 +337,120 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.done(st)
+}
+
+// ---------- /v1/ajuste: ajuste de comportamento ----------
+
+type measureReq struct {
+	Model string   `json:"model"`
+	A     []string `json:"a"`
+	B     []string `json:"b"`
+}
+
+// measure passa os exemplos dos dois jeitos pela IA, acha a camada em que
+// eles mais se separam e guarda a diferenca para usar nas respostas.
+func (s *Server) measure(w http.ResponseWriter, r *http.Request) {
+	var req measureReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, 400, "pedido invalido: "+err.Error())
+		return
+	}
+	mo, ok := catalog.ByID(strings.TrimPrefix(req.Model, "open-llms/"))
+	if !ok {
+		fail(w, 404, fmt.Sprintf("a IA %q nao existe no catalogo do Open-LLMs", req.Model))
+		return
+	}
+	if !mo.OwnMotor {
+		fail(w, 400, "o ajuste so funciona nas IAs do motor do Open-LLMs")
+		return
+	}
+	if len(nonEmpty(req.A)) == 0 || len(nonEmpty(req.B)) == 0 {
+		fail(w, 400, "escreva pelo menos um exemplo de cada jeito")
+		return
+	}
+	s.gen.Lock()
+	defer s.gen.Unlock()
+	be, err := s.ensure(r.Context(), mo, true, func(string, int64, int64) {})
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	sb, ok := be.(backend.Steerer)
+	if !ok {
+		fail(w, 400, "esta IA nao aceita ajuste")
+		return
+	}
+	s.mu.Lock()
+	s.status, s.cached = "Medindo o ajuste", nil
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); s.status = ""; s.mu.Unlock() }()
+	ma, err := sb.Measure(r.Context(), nonEmpty(req.A))
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	mb, err := sb.Measure(r.Context(), nonEmpty(req.B))
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	layer, sep := bestLayer(ma, mb)
+	vec := make([]float32, len(ma[layer]))
+	for i := range vec {
+		vec[i] = ma[layer][i] - mb[layer][i]
+	}
+	s.mu.Lock()
+	if s.steers == nil {
+		s.steers = map[string]*steer{}
+	}
+	s.steers[mo.ID] = &steer{layer: layer, vec: vec}
+	s.mu.Unlock()
+	writeJSON(w, map[string]any{"camada": layer, "camadas": len(ma), "separacao": sep})
+}
+
+func (s *Server) dropSteer(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.steers = nil
+	s.mu.Unlock()
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func nonEmpty(v []string) []string {
+	var out []string
+	for _, t := range v {
+		if strings.TrimSpace(t) != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// bestLayer mede, em cada camada, o quanto o pensamento medio dos dois
+// jeitos se separa (o tamanho da diferenca dividido pelo tamanho do
+// pensamento) e escolhe a camada que mais separa entre o primeiro e o ultimo
+// quarto (as do comeco ainda leem palavras soltas; as do fim ja escolhem a
+// proxima palavra).
+func bestLayer(a, b [][]float32) (int, []float32) {
+	n := min(len(a), len(b))
+	sep := make([]float32, n)
+	for l := 0; l < n; l++ {
+		var d, sa, sb float64
+		for i := range a[l] {
+			x := float64(a[l][i] - b[l][i])
+			d += x * x
+			sa += float64(a[l][i]) * float64(a[l][i])
+			sb += float64(b[l][i]) * float64(b[l][i])
+		}
+		sep[l] = float32(math.Round(math.Sqrt(d)/((math.Sqrt(sa)+math.Sqrt(sb))/2+1e-6)*1000) / 1000)
+	}
+	lo, hi := n/4, max(n/4+1, 3*n/4)
+	best := lo
+	for l := lo; l < hi && l < n; l++ {
+		if sep[l] > sep[best] {
+			best = l
+		}
+	}
+	return best, sep
 }
 
 func same(a, b []backend.Msg) bool {

@@ -63,7 +63,10 @@ type Decoder struct {
 	qkv, gate, up, logits []float32
 	scores                []float32
 	xq                    []q8
+	probe                 Probe
 }
+
+func (m *Decoder) Probe() *Probe { return &m.probe }
 
 func LoadDecoder(g *gguf.File, ctx, threads int) (*Decoder, error) {
 	a := g.String("general.architecture")
@@ -207,6 +210,7 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 	kvDim := m.nKV * hd
 	scale := float32(1 / math.Sqrt(float64(hd)))
 	group := m.nHead / m.nKV
+	m.probe.begin(pos)
 
 	for li := range m.layers {
 		L := &m.layers[li]
@@ -268,11 +272,14 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 				inv := 1 / sum
 				for t := 0; t < nPos; t++ {
 					w := sc[t] * inv
+					sc[t] = w
 					axpyF16(out, w, L.vc[2*(t*kvDim+off):2*(t*kvDim+off+hd)])
 				}
 			}
 		})
+		m.probe.attend(m.scores, m.ctx, m.nHead, nPos, 0)
 		m.Pool.Matvec(L.wo, att, m.xq, m.o)
+		m.probe.block('a', m.o, x)
 		for i := range x {
 			x[i] += m.o[i]
 		}
@@ -291,10 +298,13 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 			gate[i] = silu(gate[i]) * up[i]
 		}
 		m.Pool.Matvec(L.wdown, gate, m.xq, m.o)
+		m.probe.block('f', m.o, x)
 		for i := range x {
 			x[i] += m.o[i]
 		}
+		m.probe.layerDone(li, x)
 	}
+	m.probe.end()
 	m.pos++
 	if !wantLogits {
 		return nil, nil

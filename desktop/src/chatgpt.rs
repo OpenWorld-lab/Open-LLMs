@@ -217,7 +217,13 @@ pub fn login(open: &dyn Fn(&str)) -> Result<String, String> {
     let p = dir().join("chatgpt-erro.txt");
     match &r {
         Err(e) => {
-            let _ = std::fs::write(&p, format!("{}: {e}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+            let _ = std::fs::write(
+                &p,
+                format!(
+                    "{}: {e}\n",
+                    chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                ),
+            );
         }
         Ok(_) => {
             let _ = std::fs::remove_file(&p);

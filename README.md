@@ -98,6 +98,19 @@ O que dá para fazer nele:
 
 <p align="center"><img src="docs/img/10-app-contas.png" width="820" alt="Contas de IA conectadas: ChatGPT, Anthropic e OpenRouter"></p>
 
+### Treinar
+
+A página **Treinar** (no menu lateral) tem dois modos:
+
+- **Simples**: skills e integrações (servidores MCP) num lugar só. Em breve: a IA responder com base nos seus documentos.
+- **Complexo**, nas IAs do motor próprio:
+  - **Cérebro ao vivo**: mande uma mensagem e veja, palavra por palavra, quanto cada bloco da IA (atenção, rede de neurônios, memória) mudou o "pensamento" e para quais palavras anteriores a atenção olhou. São as medidas reais do motor, não uma animação.
+  - **Ajuste de comportamento**: dê exemplos de dois jeitos de falar (por exemplo, animado e triste). O motor mede no cérebro a camada em que os dois mais se separam e, nas respostas, empurra a IA para um dos lados, com a força que você escolher. A resposta com e sem o ajuste aparece lado a lado. Muda o jeito, o tom e o estilo; não ensina fatos novos.
+
+<p align="center"><img src="docs/img/11-app-treinar.png" width="820" alt="Página Treinar: o mapa do cérebro do Qwen3 4B com o ajuste animado × triste"></p>
+
+Pela API: `"open_llms": {"cerebro": true}` no pedido de conversa manda o que a IA fez a cada palavra; `POST /v1/ajuste` com `{"model", "a": [...], "b": [...]}` mede o ajuste, e `"open_llms": {"ajuste": 1.5}` usa ele na resposta.
+
 ### Fazer um plugin
 
 Um plugin é uma pasta (ou um repositório Git) com um `plugin.json`, uma pasta `skills/` com uma subpasta por skill e, se quiser, servidores MCP. `${PLUGIN_DIR}` vira o caminho da pasta do plugin:

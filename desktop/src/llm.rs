@@ -23,6 +23,8 @@ pub enum LlmEvent {
     },
     Done,
     Error(String),
+    /// O que a IA fez por dentro para escrever uma palavra (motor do Open-LLMs).
+    Brain(Box<crate::brain::Step>),
 }
 
 #[derive(Clone)]
@@ -158,6 +160,11 @@ pub fn stream_chat(req: ChatRequest, cancel: Arc<AtomicBool>, mut emit: impl FnM
             ));
         }
         if let Some(x) = v.get("open_llms") {
+            if let Some(c) = x.get("cerebro") {
+                if let Ok(s) = serde_json::from_value::<crate::brain::Step>(c.clone()) {
+                    emit(LlmEvent::Brain(Box::new(s)));
+                }
+            }
             if let Some(label) = x.get("status").and_then(|s| s.as_str()) {
                 let n = |k: &str| x.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
                 emit(LlmEvent::Status {

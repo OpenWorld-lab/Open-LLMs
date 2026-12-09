@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -34,6 +36,130 @@ type Session struct {
 	stop     map[int32]bool
 	first    bool
 	Thinking bool
+	// Trace, quando ligado, recebe o que a IA fez por dentro a cada palavra
+	// que gera (so as IAs do motor proprio que deixam ver).
+	Trace func(Step)
+	ids   []int32 // tokens da conversa, na ordem do cache
+}
+
+// Step e o que a IA fez por dentro para gerar uma palavra (dados reais do motor).
+type Step struct {
+	Text    string    `json:"texto"`
+	Kinds   string    `json:"tipos"`   // por bloco: a atencao, f rede, m memoria
+	Force   []float32 `json:"forca"`   // por bloco
+	Regions []float32 `json:"regioes"` // por bloco, model.Regions faixas
+	Focus   []Look    `json:"olhou"`   // as palavras anteriores que mais pesaram
+}
+
+// Look e uma palavra anterior e o peso medio que a atencao deu a ela.
+type Look struct {
+	Text   string  `json:"texto"`
+	Weight float32 `json:"peso"`
+}
+
+func round3(v []float32) []float32 {
+	out := make([]float32, len(v))
+	for i, x := range v {
+		out[i] = float32(math.Round(float64(x)*1000) / 1000)
+	}
+	return out
+}
+
+// Measure passa cada texto pela IA e devolve, por camada, o pensamento medio
+// (a media de todos os tokens de todos os textos). Apaga a conversa.
+func (s *Session) Measure(ctx context.Context, texts []string) ([][]float32, error) {
+	pm, ok := s.m.(model.Probed)
+	if !ok {
+		return nil, errors.New("esta IA ainda nao deixa medir o cerebro")
+	}
+	p := pm.Probe()
+	var sum [][]float32
+	n := 0
+	p.Capture = func(layer int, x []float32) {
+		for len(sum) <= layer {
+			sum = append(sum, make([]float32, len(x)))
+		}
+		for i, v := range x {
+			sum[layer][i] += v
+		}
+	}
+	defer func() { p.Capture = nil; s.Reset() }()
+	for _, t := range texts {
+		if strings.TrimSpace(t) == "" {
+			continue
+		}
+		s.Reset()
+		ids := s.tk.Encode(t, true, false)
+		if len(ids) > s.m.Ctx()-8 {
+			ids = ids[:s.m.Ctx()-8]
+		}
+		for i, id := range ids {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if i == 0 { // o primeiro token (o comeco do texto) e igual em todos: nao conta
+				save := p.Capture
+				p.Capture = nil
+				_, err := s.m.Forward(id, false)
+				p.Capture = save
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if _, err := s.m.Forward(id, false); err != nil {
+				return nil, err
+			}
+			n++
+		}
+	}
+	if n == 0 {
+		return nil, errors.New("os exemplos estao vazios")
+	}
+	inv := 1 / float32(n)
+	for _, l := range sum {
+		for i := range l {
+			l[i] *= inv
+		}
+	}
+	return sum, nil
+}
+
+// SetSteer liga o ajuste de comportamento (um vetor por camada; nil desliga).
+func (s *Session) SetSteer(v [][]float32) {
+	if pm, ok := s.m.(model.Probed); ok {
+		pm.Probe().Steer = v
+	}
+}
+
+// fwd roda um token e guarda qual foi (para dizer para onde a IA olhou).
+func (s *Session) fwd(id int32, want bool) ([]float32, error) {
+	l, err := s.m.Forward(id, want)
+	if err == nil {
+		s.ids = append(s.ids, id)
+	}
+	return l, err
+}
+
+// step monta o Step do token id a partir do que o motor acabou de medir.
+func (s *Session) step(p *model.Probe, id int32) Step {
+	st := Step{Text: strings.ToValidUTF8(string(s.tk.Piece(id)), ""), Kinds: string(p.Kinds),
+		Force: round3(p.Force), Regions: round3(p.Regions)}
+	type pw struct {
+		i int
+		w float32
+	}
+	var all []pw
+	for i, w := range p.Focus {
+		if i < len(s.ids) && !s.tk.IsControl(s.ids[i]) && strings.TrimSpace(string(s.tk.Piece(s.ids[i]))) != "" {
+			all = append(all, pw{i, w})
+		}
+	}
+	sort.Slice(all, func(a, b int) bool { return all[a].w > all[b].w })
+	for _, x := range all[:min(5, len(all))] {
+		st.Focus = append(st.Focus, Look{strings.ToValidUTF8(string(s.tk.Piece(s.ids[x.i])), ""), float32(math.Round(float64(x.w)*1000) / 1000)})
+	}
+	return st
 }
 
 // formato de conversa de cada familia
@@ -172,7 +298,7 @@ func (s *Session) ThinkOpen() bool {
 }
 
 // Reset apaga a conversa.
-func (s *Session) Reset() { s.m.Reset(); s.first = true }
+func (s *Session) Reset() { s.m.Reset(); s.first = true; s.ids = s.ids[:0] }
 
 // Count diz quantos tokens um texto ocupa (aproximado: sem as marcas do turno).
 func (s *Session) Count(text string) int { return len(s.tk.Encode(text, false, false)) + 8 }
@@ -201,7 +327,7 @@ func (s *Session) Prefill(ctx context.Context, user, assistant string) error {
 			s.Reset()
 			return ctx.Err()
 		}
-		if _, err := s.m.Forward(id, false); err != nil {
+		if _, err := s.fwd(id, false); err != nil {
 			return err
 		}
 	}
@@ -221,9 +347,16 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 	if s.m.Pos()+len(ids)+64 >= s.m.Ctx() {
 		// sem espaco: comeca de novo so com esta mensagem
 		s.m.Reset()
+		s.ids = s.ids[:0]
 		ids = s.tk.Encode(f.user(line, true, s.Thinking)+f.gen, true, true)
 	}
 	s.first = false
+	var probe *model.Probe
+	if pm, ok := s.m.(model.Probed); ok && s.Trace != nil {
+		probe = pm.Probe()
+		probe.On = true
+		defer func() { probe.On = false }()
+	}
 	var st Stats
 	t0 := time.Now()
 	var logits []float32
@@ -233,7 +366,7 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 			s.Reset()
 			return st, nil
 		}
-		if logits, err = s.m.Forward(id, i == len(ids)-1); err != nil {
+		if logits, err = s.fwd(id, i == len(ids)-1); err != nil {
 			return st, err
 		}
 	}
@@ -253,7 +386,7 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 			thinking = false
 			out("\n</think>\n\n")
 			for _, cid := range s.tk.Encode("\n</think>\n\n", false, true) {
-				if logits, err = s.m.Forward(cid, true); err != nil {
+				if logits, err = s.fwd(cid, true); err != nil {
 					return st, err
 				}
 			}
@@ -263,6 +396,9 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 			break
 		}
 		st.Tokens++
+		if probe != nil && !s.tk.IsControl(id) {
+			s.Trace(s.step(probe, id))
+		}
 		if !s.tk.IsControl(id) {
 			pend = append(pend, s.tk.Piece(id)...)
 			for len(pend) > 0 {
@@ -274,12 +410,12 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 				pend = pend[size:]
 			}
 		}
-		if logits, err = s.m.Forward(id, true); err != nil {
+		if logits, err = s.fwd(id, true); err != nil {
 			return st, err
 		}
 	}
 	// fecha o turno no cache para a proxima mensagem
-	if _, err = s.m.Forward(s.endTurn, false); err != nil {
+	if _, err = s.fwd(s.endTurn, false); err != nil {
 		return st, err
 	}
 	if d := time.Since(t1).Seconds(); d > 0 {

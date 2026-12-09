@@ -51,6 +51,7 @@ type Gemma4 struct {
 	x, h, q, k, v, att, o    []float32
 	gate, up, logits, scores []float32
 	xq                       []q8
+	probe                    Probe
 }
 
 func f32Tensor(g *gguf.File, name string) []float32 {
@@ -250,6 +251,8 @@ func geluTanh(x float32) float32 {
 	return float32(0.5 * f * (1 + math.Tanh(k*(f+0.044715*f*f*f))))
 }
 
+func (m *Gemma4) Probe() *Probe { return &m.probe }
+
 // Forward processa um token na posicao atual e devolve os logits do proximo.
 // Com wantLogits=false (prefill) pula a camada de saida.
 func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
@@ -263,6 +266,7 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 	for i := range x {
 		x[i] *= sc
 	}
+	m.probe.begin(pos)
 	if m.nPL > 0 {
 		// entrada de cada camada = proj(x) normalizado + tabela do token, tudo / raiz(2)
 		dequantRow(m.plTok.Type, m.plTok.Row(int(tok)), m.plRaw)
@@ -353,12 +357,15 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 				}
 				for t := 0; t < nPos; t++ {
 					w := sc[t] / sum
+					sc[t] = w
 					axpyF16(out, w, L.vc[(first+t)%L.slots][2*kvh*hd:2*(kvh+1)*hd])
 				}
 			}
 		})
+		m.probe.attend(m.scores, m.ctx, m.nHead, nPos, first)
 		m.Pool.Matvec(L.wo, att, m.xq, m.o)
 		rmsnorm(m.o, m.o, L.postAttnNorm, m.eps)
+		m.probe.block('a', m.o, x)
 		for i := range x {
 			x[i] += m.o[i]
 		}
@@ -373,6 +380,7 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 		}
 		m.Pool.Matvec(L.wdown, gate, m.xq, m.o)
 		rmsnorm(m.o, m.o, L.postFFNNorm, m.eps)
+		m.probe.block('f', m.o, x)
 		for i := range x {
 			x[i] += m.o[i]
 		}
@@ -394,7 +402,9 @@ func (m *Gemma4) Forward(tok int32, wantLogits bool) ([]float32, error) {
 				x[i] *= L.outScale
 			}
 		}
+		m.probe.layerDone(li, x)
 	}
+	m.probe.end()
 	m.pos++
 	if !wantLogits {
 		return nil, nil

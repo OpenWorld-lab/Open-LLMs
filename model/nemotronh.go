@@ -30,7 +30,10 @@ type NemotronH struct {
 	q, k, v, att, up    []float32
 	logits, scores      []float32
 	xq                  []q8
+	probe               Probe
 }
+
+func (m *NemotronH) Probe() *Probe { return &m.probe }
 
 type hLayer struct {
 	norm []float32
@@ -161,13 +164,17 @@ func (m *NemotronH) Forward(tok int32, wantLogits bool) ([]float32, error) {
 	}
 	x := m.x
 	dequantRow(m.tokEmbd.Type, m.tokEmbd.Row(int(tok)), x)
+	m.probe.begin(m.pos)
 	for li := range m.layers {
 		L := &m.layers[li]
 		rmsnorm(m.h, x, L.norm, m.eps)
+		kind := byte('f')
 		switch {
 		case L.in != nil:
+			kind = 'm'
 			m.mamba(L)
 		case L.wq != nil:
+			kind = 'a'
 			m.attention(L)
 		default:
 			m.Pool.Matvec(L.wup, m.h, m.xq, m.up[:L.wup.Rows()])
@@ -180,10 +187,13 @@ func (m *NemotronH) Forward(tok int32, wantLogits bool) ([]float32, error) {
 			}
 			m.Pool.Matvec(L.wdown, up, m.xq, m.o)
 		}
+		m.probe.block(kind, m.o, x)
 		for i := range x {
 			x[i] += m.o[i]
 		}
+		m.probe.layerDone(li, x)
 	}
+	m.probe.end()
 	m.pos++
 	if !wantLogits {
 		return nil, nil
@@ -308,9 +318,12 @@ func (m *NemotronH) attention(L *hLayer) {
 			clear(out)
 			inv := 1 / sum
 			for t := 0; t < nPos; t++ {
-				axpyF16(out, sc[t]*inv, L.vc[2*(t*kvDim+off):2*(t*kvDim+off+hd)])
+				w := sc[t] * inv
+				sc[t] = w
+				axpyF16(out, w, L.vc[2*(t*kvDim+off):2*(t*kvDim+off+hd)])
 			}
 		}
 	})
+	m.probe.attend(m.scores, m.ctx, m.nHead, nPos, 0)
 	m.Pool.Matvec(L.wo, att, m.xq, m.o)
 }

@@ -247,6 +247,28 @@ func (m *Motor) Reset()         { m.s.Reset(); m.seen = 0 }
 func (m *Motor) CtxMax() int    { return m.s.Ctx() }
 func (m *Motor) Close()         { m.s.Close() }
 
+// SetTrace liga (ou desliga, com nil) a visao do que a IA faz por dentro.
+func (m *Motor) SetTrace(f func(chat.Step)) { m.s.Trace = f }
+
+// Tracer e o backend que deixa ver a IA por dentro (so o motor proprio).
+type Tracer interface{ SetTrace(func(chat.Step)) }
+
+// Measure passa textos pela IA e devolve o pensamento medio por camada.
+// Apaga a conversa que estava no cache.
+func (m *Motor) Measure(ctx context.Context, texts []string) ([][]float32, error) {
+	m.seen = -1
+	return m.s.Measure(ctx, texts)
+}
+
+// SetSteer liga (ou desliga, com nil) o ajuste de comportamento.
+func (m *Motor) SetSteer(v [][]float32) { m.s.SetSteer(v) }
+
+// Steerer e o backend que aceita o ajuste de comportamento (so o motor proprio).
+type Steerer interface {
+	Measure(ctx context.Context, texts []string) ([][]float32, error)
+	SetSteer([][]float32)
+}
+
 // Send manda so a ultima mensagem: o motor guarda o resto da conversa no
 // cache. Se o cache nao bate com a conversa (conversa reaberta do historico)
 // ou vai lotar, ele refaz o cache com as trocas mais recentes que cabem.
