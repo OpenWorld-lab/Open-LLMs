@@ -1,3 +1,13 @@
 {
-  "modelos": []
+  "modelos": [
+    {
+      "id": "qwen2.5-1.5b-instruct-q4_0",
+      "nome": "Qwen2.5-1.5B-Instruct (Q4_0)",
+      "repo": "Openworld-lab/Qwen2.5-1.5B-Instruct-GGUF",
+      "arquivo": "qwen2.5-1.5b-instruct-q4_0.gguf",
+      "gb": 0.9,
+      "descricao": "Convertida pela comunidade a partir de Qwen/Qwen2.5-1.5B-Instruct.",
+      "motor_proprio": true
+    }
+  ]
 }
