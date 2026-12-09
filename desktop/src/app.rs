@@ -976,7 +976,9 @@ impl App {
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
             for (i, kind, cmd) in todo {
-                let out = match kind.as_str() {
+                let tx2 = tx.clone();
+                // uma falha inesperada vira texto de erro, para o agente nunca ficar parado
+                let run = std::panic::AssertUnwindSafe(|| match kind.as_str() {
                     "web" => {
                         // a pagina tambem aparece no painel Navegador da sessao
                         let url = tools::normalize_url(&cmd);
@@ -989,7 +991,7 @@ impl App {
                             ),
                             Err(e) => format!("Não consegui abrir {url}: {e}"),
                         };
-                        let _ = tx.send(Bg::Page {
+                        let _ = tx2.send(Bg::Page {
                             sid,
                             url,
                             result: page,
@@ -999,7 +1001,9 @@ impl App {
                     "busca" => tools::web_search(&cmd),
                     "arquivo" => tools::write_file(&dir, &cmd),
                     _ => tools::run_command(&cmd, &dir),
-                };
+                });
+                let out = std::panic::catch_unwind(run)
+                    .unwrap_or_else(|_| "Deu um erro inesperado ao fazer este passo.".to_string());
                 let _ = tx.send(Bg::Cmd {
                     sid,
                     msg,

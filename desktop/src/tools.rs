@@ -253,7 +253,7 @@ pub fn read_page(url: &str) -> Result<(String, String), String> {
 }
 
 pub fn html_to_text(html: &str) -> (String, String) {
-    let lower = html.to_lowercase();
+    let lower = html.to_ascii_lowercase(); // mesmo tamanho em bytes que o html
     let title = lower
         .find("<title")
         .and_then(|i| lower[i..].find('>').map(|j| i + j + 1))
@@ -584,6 +584,16 @@ mod tests {
         assert!(write_file(&dir, "C:/fora.txt\nx").starts_with("Não gravei"));
         assert!(write_file(&dir, "/etc/fora\nx").starts_with("Não gravei"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pagina_com_letras_que_mudam_de_tamanho() {
+        // "İ" vira 3 bytes em minuscula: os indices nao podem se perder
+        let html = "<html><head><title>İstanbul ÇİĞ</title></head><body><p>İİİ texto <b>certo</b></p><script>alerta(9)</script></body></html>";
+        let (t, body) = html_to_text(html);
+        assert_eq!(t, "İstanbul ÇİĞ");
+        assert!(body.contains("texto"), "{body}");
+        assert!(!body.contains("alerta"), "{body}");
     }
 
     #[test]
