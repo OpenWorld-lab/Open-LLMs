@@ -56,6 +56,10 @@ pub enum Bg {
         result: Result<Option<String>, String>,
     },
     PluginInstalled(Result<String, String>),
+    McpLogin {
+        name: String,
+        result: Result<(), String>,
+    },
 }
 
 /// Como esta cada servidor MCP.
@@ -64,6 +68,10 @@ pub enum McpState {
     Connecting,
     Ready(Vec<(String, String)>),
     Failed(String),
+    /// O servidor pede login com a conta da pessoa.
+    NeedsLogin(String),
+    /// O navegador abriu e o app espera a pessoa terminar o login.
+    LoggingIn,
 }
 
 /// Como esta a atualizacao do app.
@@ -438,6 +446,8 @@ pub struct App {
     shot: Option<PathBuf>,
     /// --enviar: mensagem que o app manda sozinho quando o motor liga (testes).
     pending_send: Option<String>,
+    /// --entrar: servidor MCP cujo login o app abre assim que ele pedir.
+    pending_login: Option<String>,
     /// --rodar: comando do terminal ou "todas" no caderno, para os testes
     pending_run: Option<String>,
     frames: u32,
@@ -530,6 +540,7 @@ impl App {
             focus_composer: false,
             shot,
             pending_send: arg("--enviar"),
+            pending_login: arg("--entrar"),
             pending_run: arg("--rodar"),
             frames: 0,
             shot_requested: false,
@@ -669,6 +680,42 @@ impl App {
     /// Marca que o estado mudou (grava em seguida).
     pub fn dirty_save(&mut self) {
         self.dirty = true;
+    }
+
+    /// Abre o login do servidor no navegador e espera a volta.
+    pub fn mcp_login(&mut self, name: &str) {
+        let Some(cfg) = self.mcp_all().into_iter().find(|s| s.name == name) else {
+            return;
+        };
+        self.mcp_status
+            .insert(name.to_string(), McpState::LoggingIn);
+        let url = cfg.command.trim().to_string();
+        let name = name.to_string();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            // nos testes, OPEN_LLMS_LOGIN_SEM_NAVEGADOR segue o endereco sem abrir o navegador
+            let result = if std::env::var_os("OPEN_LLMS_LOGIN_SEM_NAVEGADOR").is_some() {
+                crate::mcp_auth::login(&url, &|u| {
+                    let u = u.to_string();
+                    std::thread::spawn(move || {
+                        let _ = ureq::get(&u).call();
+                    });
+                })
+            } else {
+                crate::mcp_auth::login(&url, &|u| tools::open_external(u))
+            };
+            let _ = tx.send(Bg::McpLogin { name, result });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Esquece o login do servidor e religa (sem acesso).
+    pub fn mcp_logout(&mut self, name: &str) {
+        if let Some(cfg) = self.mcp_all().into_iter().find(|s| s.name == name) {
+            crate::mcp_auth::logout(cfg.command.trim());
+        }
+        self.reconnect_mcp(name);
     }
 
     pub fn reconnect_mcp(&mut self, name: &str) {
@@ -1554,6 +1601,15 @@ impl App {
                                     r.insert(name, Arc::new(c));
                                 }
                             }
+                            Err(e) if e.starts_with(crate::mcp_auth::NEEDS_LOGIN) => {
+                                let now = self.pending_login.as_deref() == Some(name.as_str());
+                                self.mcp_status
+                                    .insert(name.clone(), McpState::NeedsLogin(e));
+                                if now {
+                                    self.pending_login = None;
+                                    self.mcp_login(&name);
+                                }
+                            }
                             Err(e) => {
                                 self.mcp_status.insert(name, McpState::Failed(e));
                             }
@@ -1580,6 +1636,16 @@ impl App {
                             self.notify(format!("Não consegui atualizar: {e}"));
                         }
                         self.upd = UpdState::Failed(e);
+                    }
+                },
+                Bg::McpLogin { name, result } => match result {
+                    Ok(()) => {
+                        self.notify(format!("Login feito: ligando {name}"));
+                        self.reconnect_mcp(&name);
+                    }
+                    Err(e) => {
+                        self.mcp_status
+                            .insert(name, McpState::Failed(format!("o login não deu: {e}")));
                     }
                 },
                 Bg::PluginInstalled(r) => {
@@ -3690,7 +3756,10 @@ impl App {
                 .sessions
                 .iter()
                 .any(|s| self.has_open_commands(s.id));
-        let connecting = self.mcp_status.values().any(|s| *s == McpState::Connecting)
+        let connecting = self
+            .mcp_status
+            .values()
+            .any(|s| matches!(s, McpState::Connecting | McpState::LoggingIn))
             || self.upd == UpdState::Checking;
         let waiting = (self.catalog.is_empty() && self.engine.error.is_empty() && now < 20.0)
             || (connecting && now < 90.0)

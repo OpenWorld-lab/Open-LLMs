@@ -2129,6 +2129,7 @@ dependencies = [
  "dirs",
  "eframe",
  "egui-phosphor",
+ "getrandom 0.2.17",
  "image",
  "rfd",
  "serde",

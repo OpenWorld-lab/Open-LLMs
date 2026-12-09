@@ -1,12 +1,13 @@
 //! MCP: liga servidores de ferramentas (um programa deste PC ou um endereco
 //! http) e deixa o agente usar as ferramentas deles.
+use crate::mcp_auth::{self, NEEDS_LOGIN};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -209,6 +210,131 @@ enum Transport {
         session: Mutex<Option<String>>,
         agent: ureq::Agent,
     },
+    /// O formato http antigo: as respostas chegam por uma conexao de eventos aberta.
+    Sse {
+        url: String,
+        post_url: String,
+        headers: Vec<(String, String)>,
+        agent: ureq::Agent,
+        pending: Pending,
+        closed: Arc<AtomicBool>,
+    },
+}
+
+/// Comeco do erro quando o endereco parece ser do formato http antigo.
+const OLD_HTTP: &str = "formato antigo";
+
+/// A pessoa ja pos a propria chave (Authorization) nos cabecalhos?
+fn own_auth(headers: &[(String, String)]) -> bool {
+    headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+}
+
+/// O acesso do login guardado (se a pessoa nao pos a propria chave).
+fn login_token(url: &str, headers: &[(String, String)]) -> Result<Option<String>, String> {
+    if own_auth(headers) {
+        Ok(None)
+    } else {
+        mcp_auth::bearer(url)
+    }
+}
+
+/// O erro de um 401/403, conforme a pessoa usa chave propria ou login.
+fn denied(code: u16, headers: &[(String, String)]) -> String {
+    if own_auth(headers) {
+        format!("o servidor recusou o acesso ({code}); confira a chave nos cabeçalhos")
+    } else {
+        format!("{NEEDS_LOGIN}: este servidor pede login com a sua conta")
+    }
+}
+
+/// Abre a conexao de eventos do formato antigo e espera o endereco dos pedidos.
+fn connect_sse(url: &str, headers: Vec<(String, String)>) -> Result<Transport, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .build();
+    let mut req = agent.get(url).set("Accept", "text/event-stream");
+    for (k, v) in &headers {
+        req = req.set(k, v);
+    }
+    if let Some(t) = login_token(url, &headers)? {
+        req = req.set("Authorization", &format!("Bearer {t}"));
+    }
+    let resp = match req.call() {
+        Ok(r) => r,
+        Err(ureq::Error::Status(c @ (401 | 403), _)) => return Err(denied(c, &headers)),
+        Err(ureq::Error::Status(c, _)) => return Err(format!("o servidor respondeu {c}")),
+        Err(e) => return Err(format!("não consegui falar com o servidor: {e}")),
+    };
+    let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+    let closed = Arc::new(AtomicBool::new(false));
+    let (etx, erx) = channel::<String>();
+    {
+        let pending = pending.clone();
+        let closed = closed.clone();
+        std::thread::spawn(move || {
+            let mut ev = String::new();
+            let mut data = String::new();
+            for line in BufReader::new(resp.into_reader())
+                .lines()
+                .map_while(Result::ok)
+            {
+                if closed.load(Ordering::Relaxed) {
+                    break;
+                }
+                let line = line.trim_end_matches('\r');
+                if !line.is_empty() {
+                    if let Some(e) = line.strip_prefix("event:") {
+                        ev = e.trim().to_string();
+                    } else if let Some(d) = line.strip_prefix("data:") {
+                        if !data.is_empty() {
+                            data.push('\n');
+                        }
+                        data.push_str(d.trim_start());
+                    }
+                    continue;
+                }
+                if ev == "endpoint" {
+                    let _ = etx.send(data.trim().to_string());
+                } else if let Ok(v) = serde_json::from_str::<Value>(&data) {
+                    if v.get("method").is_none() {
+                        if let Some(id) = v.get("id").and_then(Value::as_u64) {
+                            if let Some(tx) = pending.lock().ok().and_then(|mut p| p.remove(&id)) {
+                                let _ = tx.send(v);
+                            }
+                        }
+                    }
+                }
+                ev.clear();
+                data.clear();
+            }
+            if let Ok(mut p) = pending.lock() {
+                p.clear();
+            }
+        });
+    }
+    let ep = erx
+        .recv_timeout(Duration::from_secs(30))
+        .map_err(|_| "o servidor não mandou o endereço dos pedidos".to_string())?;
+    let post_url = if ep.starts_with("http://") || ep.starts_with("https://") {
+        ep
+    } else if ep.starts_with('/') {
+        format!("{}{ep}", mcp_auth::split_url(url).0)
+    } else {
+        format!(
+            "{}/{ep}",
+            url.rsplit_once('/').map(|(a, _)| a).unwrap_or(url)
+        )
+    };
+    Ok(Transport::Sse {
+        url: url.to_string(),
+        post_url,
+        headers,
+        agent,
+        pending,
+        closed,
+    })
 }
 
 /// Um servidor MCP ligado.
@@ -261,6 +387,7 @@ fn http_post(
     url: &str,
     headers: &[(String, String)],
     session: &Mutex<Option<String>>,
+    token: Option<&str>,
 ) -> ureq::Request {
     let mut req = agent
         .post(url)
@@ -273,13 +400,19 @@ fn http_post(
     if let Some(s) = session.lock().ok().and_then(|s| s.clone()) {
         req = req.set("Mcp-Session-Id", &s);
     }
+    if let Some(t) = token {
+        req = req.set("Authorization", &format!("Bearer {t}"));
+    }
     req
 }
 
 impl Client {
     /// Liga o servidor, faz o aperto de mao e pega a lista de ferramentas.
     pub fn connect(cfg: &ServerCfg) -> Result<Client, String> {
-        let t = if cfg.is_http() {
+        let url = cfg.command.trim();
+        let t = if cfg.is_http() && mcp_auth::split_url(url).1.ends_with("/sse") {
+            connect_sse(url, env_pairs(&cfg.env))?
+        } else if cfg.is_http() {
             Transport::Http {
                 url: cfg.command.trim().to_string(),
                 headers: env_pairs(&cfg.env),
@@ -380,15 +513,20 @@ impl Client {
             next: AtomicU64::new(1),
             tools: Vec::new(),
         };
-        c.request(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL,
-                "capabilities": {},
-                "clientInfo": {"name": "open-llms", "version": option_env!("OPEN_LLMS_VERSION").unwrap_or("dev")}
-            }),
-            Duration::from_secs(120),
-        )?;
+        let init = json!({
+            "protocolVersion": PROTOCOL,
+            "capabilities": {},
+            "clientInfo": {"name": "open-llms", "version": option_env!("OPEN_LLMS_VERSION").unwrap_or("dev")}
+        });
+        match c.request("initialize", init.clone(), Duration::from_secs(120)) {
+            Ok(_) => {}
+            // o endereco nao aceita o formato novo: tenta o antigo, por eventos
+            Err(e) if e.starts_with(OLD_HTTP) => {
+                c.t = connect_sse(url, env_pairs(&cfg.env))?;
+                c.request("initialize", init, Duration::from_secs(120))?;
+            }
+            Err(e) => return Err(e),
+        }
         c.notify("notifications/initialized", json!({}));
         let mut cursor: Option<String> = None;
         for _ in 0..20 {
@@ -493,27 +631,84 @@ impl Client {
                     }
                 }
             }
+            Transport::Sse {
+                post_url,
+                headers,
+                agent,
+                pending,
+                url,
+                ..
+            } => {
+                let (tx, rx) = channel();
+                pending
+                    .lock()
+                    .map_err(|_| "o servidor travou".to_string())?
+                    .insert(id, tx);
+                let token = login_token(url, headers)?;
+                let mut req = agent
+                    .post(post_url)
+                    .set("Content-Type", "application/json")
+                    .timeout(Duration::from_secs(60));
+                for (k, v) in headers {
+                    req = req.set(k, v);
+                }
+                if let Some(t) = &token {
+                    req = req.set("Authorization", &format!("Bearer {t}"));
+                }
+                match req.send_string(&msg.to_string()) {
+                    Ok(_) => {}
+                    Err(ureq::Error::Status(c @ (401 | 403), _)) => return Err(denied(c, headers)),
+                    Err(ureq::Error::Status(c, _)) => {
+                        return Err(format!("o servidor respondeu {c}"))
+                    }
+                    Err(e) => return Err(format!("não consegui falar com o servidor: {e}")),
+                }
+                match rx.recv_timeout(wait) {
+                    Ok(v) => v,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if let Ok(mut p) = pending.lock() {
+                            p.remove(&id);
+                        }
+                        return Err(format!(
+                            "o servidor não respondeu em {} segundos",
+                            wait.as_secs()
+                        ));
+                    }
+                    Err(_) => return Err("o servidor fechou a conexão".into()),
+                }
+            }
             Transport::Http {
                 url,
                 headers,
                 session,
                 agent,
             } => {
-                let resp = match http_post(agent, url, headers, session)
-                    .send_string(&msg.to_string())
-                {
-                    Ok(r) => r,
-                    Err(ureq::Error::Status(code, r)) => {
-                        let body = r.into_string().unwrap_or_default();
-                        let body: String = body.chars().take(200).collect();
-                        return Err(match code {
-                            401 | 403 => format!(
-                                "o servidor recusou o acesso ({code}); confira a chave nos cabeçalhos"
-                            ),
-                            _ => format!("o servidor respondeu {code} {}", body.trim()),
-                        });
+                let mut token = login_token(url, headers)?;
+                let mut retried = false;
+                let resp = loop {
+                    match http_post(agent, url, headers, session, token.as_deref())
+                        .send_string(&msg.to_string())
+                    {
+                        Ok(r) => break r,
+                        Err(ureq::Error::Status(code @ (401 | 403), _)) => {
+                            // acesso vencido antes da hora: renova uma vez e tenta de novo
+                            if token.is_some() && !retried && code == 401 {
+                                retried = true;
+                                token = Some(mcp_auth::refresh(url)?);
+                                continue;
+                            }
+                            return Err(denied(code, headers));
+                        }
+                        Err(ureq::Error::Status(code, r)) => {
+                            if method == "initialize" && matches!(code, 404 | 405) {
+                                return Err(format!("{OLD_HTTP} ({code})"));
+                            }
+                            let body = r.into_string().unwrap_or_default();
+                            let body: String = body.chars().take(200).collect();
+                            return Err(format!("o servidor respondeu {code} {}", body.trim()));
+                        }
+                        Err(e) => return Err(format!("não consegui falar com o servidor: {e}")),
                     }
-                    Err(e) => return Err(format!("não consegui falar com o servidor: {e}")),
                 };
                 if let Some(s) = resp.header("Mcp-Session-Id") {
                     if let Ok(mut g) = session.lock() {
@@ -554,7 +749,28 @@ impl Client {
                 session,
                 agent,
             } => {
-                let _ = http_post(agent, url, headers, session).send_string(&msg.to_string());
+                let token = login_token(url, headers).ok().flatten();
+                let _ = http_post(agent, url, headers, session, token.as_deref())
+                    .send_string(&msg.to_string());
+            }
+            Transport::Sse {
+                post_url,
+                headers,
+                agent,
+                url,
+                ..
+            } => {
+                let mut req = agent
+                    .post(post_url)
+                    .set("Content-Type", "application/json")
+                    .timeout(Duration::from_secs(30));
+                for (k, v) in headers {
+                    req = req.set(k, v);
+                }
+                if let Ok(Some(t)) = login_token(url, headers) {
+                    req = req.set("Authorization", &format!("Bearer {t}"));
+                }
+                let _ = req.send_string(&msg.to_string());
             }
         }
     }
@@ -656,9 +872,13 @@ impl Drop for Client {
                     for (k, v) in headers {
                         req = req.set(k, v);
                     }
+                    if let Ok(Some(t)) = login_token(url, headers) {
+                        req = req.set("Authorization", &format!("Bearer {t}"));
+                    }
                     let _ = req.call();
                 }
             }
+            Transport::Sse { closed, .. } => closed.store(true, Ordering::Relaxed),
         }
     }
 }
@@ -838,7 +1058,16 @@ mod tests {
             .unwrap();
         let url = format!("http://127.0.0.1:{port}/mcp");
         let sem = Client::connect(&ServerCfg::new("web", &url));
-        assert!(sem.err().unwrap().contains("recusou o acesso"));
+        assert!(sem.err().unwrap().starts_with(NEEDS_LOGIN));
+        // sem o padrao de login: explica que precisa de uma chave
+        let e = mcp_auth::login(&url, &|_| {}).err().unwrap();
+        assert!(e.contains("use uma chave nos cabeçalhos"), "{e}");
+        let mut ruim = ServerCfg::new("web", &url);
+        ruim.env = "Authorization: Bearer errada".into();
+        assert!(Client::connect(&ruim)
+            .err()
+            .unwrap()
+            .contains("confira a chave"));
         let mut cfg = ServerCfg::new("web", &url);
         cfg.env = "Authorization: Bearer segredo-de-teste".into();
         let c = Client::connect(&cfg).expect("deveria ligar com a chave");
@@ -849,6 +1078,99 @@ mod tests {
         reg.lock().unwrap().clear();
         let _ = srv.kill();
         let _ = srv.wait();
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    fn start(f: &std::path::Path, mode: &str) -> (std::process::Child, u16) {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut srv = Command::new("node")
+            .arg(f)
+            .args([mode, &port.to_string()])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(srv.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        (srv, port)
+    }
+
+    #[test]
+    fn login_pelo_navegador() {
+        if !has_node() {
+            eprintln!("sem Node: teste pulado");
+            return;
+        }
+        let f = script("oauth");
+        let auth = f.parent().unwrap().join("acessos.json");
+        std::env::set_var("OPEN_LLMS_MCP_AUTH", &auth);
+        let (mut srv, port) = start(&f, "--oauth");
+        let url = format!("http://127.0.0.1:{port}/mcp");
+        let cfg = ServerCfg::new("drive", &url);
+        let e = Client::connect(&cfg).err().unwrap();
+        assert!(e.starts_with(NEEDS_LOGIN), "{e}");
+        // o "navegador" aqui so segue o endereco (o servidor aprova sozinho)
+        mcp_auth::login(&url, &|u| {
+            let u = u.to_string();
+            std::thread::spawn(move || {
+                let _ = ureq::get(&u).call();
+            });
+        })
+        .expect("o login deveria dar certo");
+        assert!(mcp_auth::has_login(&url));
+        let c = Client::connect(&cfg).expect("deveria ligar depois do login");
+        assert_eq!(c.tools.len(), 2);
+        let reg: Registry = Arc::new(Mutex::new(HashMap::new()));
+        reg.lock().unwrap().insert("drive".into(), Arc::new(c));
+        check(&reg, "drive", "eco: oi");
+        // o acesso venceu: o app renova sozinho com o refresh token
+        let t = std::fs::read_to_string(&auth).unwrap();
+        let mut v: Value = serde_json::from_str(&t).unwrap();
+        let k = v.as_object().unwrap().keys().next().unwrap().clone();
+        let velho = v[&k]["access_token"].clone();
+        v[&k]["expires_at"] = json!(1);
+        std::fs::write(&auth, v.to_string()).unwrap();
+        assert_eq!(call(&reg, "drive/somar\n{\"a\": 1, \"b\": 1}"), "2");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&auth).unwrap()).unwrap();
+        assert_ne!(v[&k]["access_token"], velho, "deveria ter renovado");
+        // sair da conta: volta a pedir login
+        reg.lock().unwrap().clear();
+        mcp_auth::logout(&url);
+        assert!(!mcp_auth::has_login(&url));
+        assert!(Client::connect(&cfg)
+            .err()
+            .unwrap()
+            .starts_with(NEEDS_LOGIN));
+        let _ = srv.kill();
+        let _ = srv.wait();
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    #[test]
+    fn formato_http_antigo() {
+        if !has_node() {
+            eprintln!("sem Node: teste pulado");
+            return;
+        }
+        let f = script("sse");
+        for path in ["sse", "eventos"] {
+            let (mut srv, port) = start(&f, "--sse");
+            let url = format!("http://127.0.0.1:{port}/{path}");
+            let c = Client::connect(&ServerCfg::new("velho", &url))
+                .unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert_eq!(c.tools.len(), 2);
+            let reg: Registry = Arc::new(Mutex::new(HashMap::new()));
+            reg.lock().unwrap().insert("velho".into(), Arc::new(c));
+            check(&reg, "velho", "eco: oi");
+            reg.lock().unwrap().clear();
+            let _ = srv.kill();
+            let _ = srv.wait();
+        }
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 

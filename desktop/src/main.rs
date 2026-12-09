@@ -3,6 +3,7 @@ mod app;
 mod engine;
 mod llm;
 mod mcp;
+mod mcp_auth;
 mod model;
 mod pages;
 mod panes;

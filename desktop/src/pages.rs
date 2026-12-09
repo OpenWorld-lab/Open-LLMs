@@ -926,6 +926,8 @@ impl App {
         let mut reconnect = None;
         let mut edit = None;
         let mut remove = None;
+        let mut login = None;
+        let mut logout = None;
         if all.is_empty() {
             card(p).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -971,6 +973,9 @@ impl App {
                             }
                             Some(McpState::Failed(_)) => {
                                 theme::badge(ui, "ERRO", p.danger_ink, p.danger_subtle)
+                            }
+                            Some(McpState::NeedsLogin(_)) | Some(McpState::LoggingIn) => {
+                                theme::badge(ui, "PRECISA ENTRAR", p.warn_ink, p.warn_subtle)
                             }
                             None => theme::badge(ui, "DESLIGADO", p.muted, p.chip),
                         };
@@ -1036,6 +1041,30 @@ impl App {
                             );
                         });
                     }
+                    Some(McpState::NeedsLogin(_)) => {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new("Este servidor pede login com a sua conta. O login abre no navegador; o app só guarda, neste PC, o acesso que o servidor devolve.")
+                                    .color(p.muted)
+                                    .size(12.5),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(6.0);
+                        if theme::primary_button(ui, p, "Entrar com a sua conta", true).clicked() {
+                            login = Some(s.name.clone());
+                        }
+                    }
+                    Some(McpState::LoggingIn) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new("Termine o login no navegador que abriu (até 5 minutos)…")
+                                    .color(p.muted)
+                                    .size(12.5),
+                            );
+                        });
+                    }
                     Some(McpState::Failed(e)) => {
                         ui.add(
                             egui::Label::new(
@@ -1052,6 +1081,12 @@ impl App {
                 ui.horizontal(|ui| {
                     if s.enabled && ui.small_button("Religar").clicked() {
                         reconnect = Some(s.name.clone());
+                    }
+                    if s.is_http()
+                        && crate::mcp_auth::has_login(&s.command)
+                        && ui.small_button("Sair da conta").clicked()
+                    {
+                        logout = Some(s.name.clone());
                     }
                     if s.plugin.is_empty() {
                         if ui.small_button("Editar").clicked() {
@@ -1080,6 +1115,13 @@ impl App {
         }
         if let Some(n) = reconnect {
             self.reconnect_mcp(&n);
+        }
+        if let Some(n) = login {
+            self.mcp_login(&n);
+        }
+        if let Some(n) = logout {
+            self.mcp_logout(&n);
+            self.notify(format!("Saí da conta em {n}"));
         }
         if let Some(s) = edit {
             self.mcp_form = crate::app::McpForm {
