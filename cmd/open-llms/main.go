@@ -36,7 +36,7 @@ const usage = `Open-LLMs: IAs no seu PC, so com o processador e a RAM.
                             baixa um modelo do Hugging Face e converte para o
                             Open-LLMs (Qwen3, Qwen2.5, DeepSeek-R1 Distill, Llama 3);
                             aceita tambem uma pasta com config.json e .safetensors;
-                            com --publicar, sobe para a OpenWorld-lab no Hugging Face
+                            com --publicar, sobe para a Openworld-lab no Hugging Face
                             e coloca na lista de IAs de todo mundo
   open-llms hf-login        guarda a sua chave do Hugging Face (para --publicar)
   open-llms atualizar       instala a ultima versao do Open-LLMs agora
@@ -231,7 +231,7 @@ func runConvert(home, modelDir, src, q string, pub bool) error {
 	return nil
 }
 
-// publish sobe a IA convertida para a OpenWorld-lab e coloca ela na lista.
+// publish sobe a IA convertida para a Openworld-lab e coloca ela na lista.
 func publish(out, dir, name, id, q, srcRepo string) error {
 	g, err := gguf.Open(out)
 	if err != nil {

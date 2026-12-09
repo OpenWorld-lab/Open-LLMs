@@ -36,7 +36,7 @@ func (f *fakeHub) handler(t *testing.T, base *string) http.Handler {
 				w.WriteHeader(401)
 				return
 			}
-			io.WriteString(w, `{"name":"davi","orgs":[{"name":"OpenWorld-lab"}],"auth":{"accessToken":{"role":"write"}}}`)
+			io.WriteString(w, `{"name":"davi","orgs":[{"name":"Openworld-lab"}],"auth":{"accessToken":{"role":"write"}}}`)
 		case r.URL.Path == "/api/repos/create":
 			if f.created {
 				w.WriteHeader(409)
@@ -88,7 +88,7 @@ func (f *fakeHub) handler(t *testing.T, base *string) http.Handler {
 			}
 		case r.URL.Path == "/verify":
 		case strings.HasSuffix(r.URL.Path, "/commit/main"):
-			if r.URL.Path != "/api/models/OpenWorld-lab/teste-GGUF/commit/main" || !auth {
+			if r.URL.Path != "/api/models/Openworld-lab/teste-GGUF/commit/main" || !auth {
 				w.WriteHeader(403)
 				return
 			}

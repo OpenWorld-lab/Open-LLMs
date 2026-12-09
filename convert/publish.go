@@ -18,7 +18,7 @@ import (
 )
 
 // HubOrg e a organizacao do Hugging Face onde as IAs convertidas sao publicadas.
-var HubOrg = "OpenWorld-lab"
+var HubOrg = "Openworld-lab"
 
 // HubURL e o endereco do Hugging Face (trocado nos testes).
 var HubURL = "https://huggingface.co"
