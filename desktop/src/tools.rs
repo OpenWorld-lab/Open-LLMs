@@ -26,6 +26,8 @@ fn shell(cmd: &str) -> (Command, Option<std::path::PathBuf>) {
         "$ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $OutputEncoding=[Text.Encoding]::UTF8
+# arquivos lidos e gravados em UTF-8 (o PowerShell do Windows usa a pagina antiga)
+$PSDefaultParameterValues['*:Encoding']='utf8'
 $global:LASTEXITCODE=$null
 {cmd}
 if (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }} }}
@@ -66,6 +68,8 @@ pub fn clip(s: &str, max: usize) -> String {
 /// Runs a command in a folder and returns everything it printed plus its exit code.
 pub fn run_command(cmd: &str, cwd: &Path) -> String {
     let (mut c, tmp) = shell(cmd);
+    // programas em Python escrevem com acento certo na saida
+    c.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
     let result = c.current_dir(cwd).stdin(Stdio::null()).output();
     if let Some(t) = tmp {
         let _ = std::fs::remove_file(t);
@@ -110,8 +114,14 @@ for line in sys.stdin:
                 v = eval(compile(last, "<cell>", "eval"), g)
                 if v is not None:
                     print(repr(v))
-    except Exception:
-        out.write(traceback.format_exc())
+    except SyntaxError as e:
+        out.write("".join(traceback.format_exception_only(type(e), e)))
+    except BaseException as e:
+        # so os passos do codigo da celula, sem a parte do proprio caderno
+        tb = e.__traceback__
+        while tb is not None and tb.tb_frame.f_code.co_filename != "<cell>":
+            tb = tb.tb_next
+        out.write("".join(traceback.format_exception(type(e), e, tb)))
     sys.__stdout__.write(json.dumps({"id": req.get("id"), "out": out.getvalue()}) + "\n")
     sys.__stdout__.flush()
 "#;
@@ -184,6 +194,48 @@ impl Kernel {
 impl Drop for Kernel {
     fn drop(&mut self) {
         let _ = self.child.kill();
+    }
+}
+
+/// Grava um arquivo do agente ("caminho\nconteudo") dentro da pasta de trabalho.
+/// Caminho fora da pasta (absoluto ou com ..) e recusado.
+pub fn write_file(dir: &Path, spec: &str) -> String {
+    let (rel, content) = spec.split_once('\n').unwrap_or((spec, ""));
+    let rel = rel.trim().replace('\\', "/");
+    let p = Path::new(&rel);
+    let escapes = p.is_absolute()
+        || rel.contains(':')
+        || rel.starts_with('/')
+        || p.components().any(|c| {
+            !matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        });
+    if rel.is_empty() || escapes {
+        return format!("Não gravei {rel}: o arquivo precisa ficar dentro da pasta de trabalho (caminho relativo, sem ..).");
+    }
+    let path = dir.join(&rel);
+    if let Some(parent) = path.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            return format!("Não consegui criar a pasta de {rel}: {e}");
+        }
+    }
+    let existed = path.exists();
+    let mut body = content.to_string();
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    match std::fs::write(&path, &body) {
+        Ok(_) => {
+            let n = body.lines().count();
+            format!(
+                "{} {rel} ({n} {}).",
+                if existed { "Reescrevi" } else { "Criei" },
+                if n == 1 { "linha" } else { "linhas" }
+            )
+        }
+        Err(e) => format!("Não consegui gravar {rel}: {e}"),
     }
 }
 
@@ -468,7 +520,16 @@ mod tests {
         k.run(3, "x + 2").unwrap();
         assert!(wait(&rx).1.contains("22"));
         k.run(4, "1/0").unwrap();
-        assert!(wait(&rx).1.contains("ZeroDivisionError"));
+        let err = wait(&rx).1;
+        assert!(err.contains("ZeroDivisionError"), "{err}");
+        assert!(!err.contains("<string>"), "{err}");
+        k.run(5, "def (").unwrap();
+        assert!(wait(&rx).1.contains("SyntaxError"));
+        k.run(6, "x").unwrap();
+        assert!(
+            wait(&rx).1.contains("20"),
+            "o caderno deveria seguir vivo depois dos erros"
+        );
         assert!(k.alive());
     }
 
@@ -485,8 +546,44 @@ mod tests {
         let bad = run_command("Get-Item C:\\nao-existe-mesmo-xyz", &dir);
         assert!(bad.contains("código de saída 1"), "{bad}");
         assert!(!bad.contains("CLIXML"), "{bad}");
+        // arquivo UTF-8 sem BOM, como os que os editores gravam
+        let f = dir.join(format!("open-llms-acento-{}.txt", std::process::id()));
+        std::fs::write(
+            &f,
+            "acentuação ção
+",
+        )
+        .unwrap();
+        let read = run_command(&format!("Get-Content '{}'", f.display()), &dir);
+        let _ = std::fs::remove_file(&f);
+        assert!(read.contains("acentuação ção"), "{read}");
+        if std::process::Command::new("python")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            let py = run_command("python -c \"print('olá')\"", &dir);
+            assert!(py.contains("olá"), "{py}");
+        }
         let native = run_command("cmd /c exit 7", &dir);
         assert!(native.contains("código de saída 7"), "{native}");
+    }
+
+    #[test]
+    fn grava_arquivos_so_dentro_da_pasta() {
+        let dir = std::env::temp_dir().join(format!("open-llms-arq-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let r = write_file(&dir, "sub/ola.py\nprint(\"olá\")");
+        assert!(r.starts_with("Criei"), "{r}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("sub/ola.py")).unwrap(),
+            "print(\"olá\")\n"
+        );
+        assert!(write_file(&dir, "sub/ola.py\nx = 1").starts_with("Reescrevi"));
+        assert!(write_file(&dir, "../fora.txt\nx").starts_with("Não gravei"));
+        assert!(write_file(&dir, "C:/fora.txt\nx").starts_with("Não gravei"));
+        assert!(write_file(&dir, "/etc/fora\nx").starts_with("Não gravei"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

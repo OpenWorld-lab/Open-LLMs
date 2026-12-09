@@ -110,7 +110,10 @@ fn run_kind() -> String {
 }
 
 /// Os blocos que o agente usa para agir.
-pub const TOOL_BLOCKS: [&str; 3] = ["run", "web", "busca"];
+/// Sobe quando os textos padrao do agente mudam.
+pub const PROMPTS_VERSION: u32 = 2;
+
+pub const TOOL_BLOCKS: [&str; 4] = ["run", "arquivo", "web", "busca"];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Message {
@@ -245,7 +248,7 @@ pub struct Prompts {
 impl Default for Prompts {
     fn default() -> Self {
         let web = "Você também tem acesso à internet.\n\nPara pesquisar, escreva o que procurar num bloco de código cuja linguagem é `busca`, exatamente assim:\n```busca\npreço do dólar hoje\n```\n\nPara ler uma página, escreva o endereço num bloco de código cuja linguagem é `web`, exatamente assim:\n```web\nhttps://example.com\n```\n\nSempre com as três crases antes e depois. O app te devolve os resultados ou o texto da página; espere por eles antes de responder.";
-        let tools = format!("Você pode rodar comandos de terminal na pasta de trabalho do usuário. Para rodar um, escreva o comando sozinho num bloco de código cuja linguagem é `run`, por exemplo:\n```run\ndir\n```\nO app mostra o comando ao usuário, roda se ele aprovar e te devolve a saída. Faça um passo de cada vez e espere a saída antes de seguir. Quando terminar a tarefa, responda sem bloco `run`. {web}");
+        let tools = format!("Você trabalha na pasta do usuário com duas ferramentas.\n\nPara criar ou reescrever um arquivo, escreva o conteúdo inteiro num bloco cuja linguagem é `arquivo` seguida do caminho, exatamente assim:\n```arquivo ola.py\nprint(\"olá\")\n```\n\nPara rodar um comando de terminal, escreva o comando sozinho num bloco cuja linguagem é `run`, por exemplo:\n```run\npython ola.py\n```\n\nUse as ferramentas em vez de só mostrar o código: só o que estiver nesses blocos acontece de verdade. O app mostra cada passo ao usuário, faz se ele aprovar e te devolve o resultado. Faça um passo de cada vez e espere a saída antes de seguir. Quando terminar a tarefa, responda sem blocos `run` nem `arquivo`. {web}");
         Prompts {
             code: format!("Você é o Open-LLMs, um agente de programação cuidadoso trabalhando na pasta do usuário. Escreva, altere e rode código para concluir a tarefa. Responda em português do Brasil. {tools}"),
             plan: format!("Você é o Open-LLMs no modo Planejar. Estude o pedido e proponha um plano claro e numerado dos passos que faria. Não rode comandos nem altere arquivos; termine com o plano. Responda em português do Brasil. {web}"),
@@ -271,6 +274,7 @@ pub enum SendKey {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)] // campo que faltar (arquivo de versao antiga) vem do padrao
 pub struct State {
     pub providers: Vec<Provider>,
     pub model_provider: String,
@@ -289,6 +293,9 @@ pub struct State {
     pub motor: Motor,
     #[serde(default)]
     pub prompts: Prompts,
+    /// versao dos textos padrao do agente; abaixo de PROMPTS_VERSION, troca pelos novos
+    #[serde(default)]
+    pub prompts_version: u32,
     #[serde(default)]
     pub theme: ThemeChoice,
     #[serde(default = "one")]
@@ -381,6 +388,7 @@ impl Default for State {
             next_id: 1,
             motor: Motor::Auto,
             prompts: Prompts::default(),
+            prompts_version: PROMPTS_VERSION,
             theme: ThemeChoice::Dark,
             zoom: 1.0,
             send_key: SendKey::Enter,
@@ -412,10 +420,27 @@ fn state_path() -> PathBuf {
 
 impl State {
     pub fn load() -> State {
-        let mut s: State = std::fs::read_to_string(state_path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+        let path = state_path();
+        let mut s: State = match std::fs::read_to_string(&path) {
+            Ok(t) => match serde_json::from_str(&t) {
+                Ok(s) => s,
+                Err(_) => {
+                    // arquivo estragado: guarda uma copia antes de comecar do zero,
+                    // para nunca perder as sessoes sem aviso
+                    let bak = path.with_extension(format!(
+                        "json.estragado-{}",
+                        chrono::Local::now().format("%Y%m%d-%H%M%S")
+                    ));
+                    let _ = std::fs::copy(&path, bak);
+                    State::default()
+                }
+            },
+            Err(_) => State::default(),
+        };
+        if s.prompts_version < PROMPTS_VERSION {
+            s.prompts = Prompts::default();
+            s.prompts_version = PROMPTS_VERSION;
+        }
         if s.workspaces.is_empty() {
             s.workspaces = State::default().workspaces;
         }
@@ -469,13 +494,54 @@ impl State {
 }
 
 /// Finds ```run blocks in a reply: the commands the agent wants to run.
+/// Um bloco de codigo que e ferramenta do agente: (tipo, conteudo).
+/// `arquivo` leva o caminho na linha da abertura (```arquivo pasta/nome.py)
+/// ou na primeira linha; o conteudo guardado e "caminho\nconteudo".
+pub fn tool_block(fence: &str, body: &[&str]) -> Option<(String, String)> {
+    let fence = fence.trim();
+    let (lang, rest) = match fence.find(char::is_whitespace) {
+        Some(i) => (&fence[..i], fence[i..].trim()),
+        None => (fence, ""),
+    };
+    let lang = lang.to_lowercase();
+    if lang == "arquivo" {
+        let mut body: Vec<&str> = body.to_vec();
+        let mut path = rest.to_string();
+        if path.is_empty() {
+            while body.first().map(|l| l.trim().is_empty()).unwrap_or(false) {
+                body.remove(0);
+            }
+            if body.is_empty() {
+                return None;
+            }
+            path = body.remove(0).trim().to_string();
+        }
+        let path = path
+            .trim_start_matches("caminho:")
+            .trim()
+            .trim_matches(['`', '"', '\'', ' '])
+            .to_string();
+        if path.is_empty() {
+            return None;
+        }
+        let content = body.join("\n").trim_end().to_string();
+        return Some((lang, format!("{path}\n{content}")));
+    }
+    if TOOL_BLOCKS.contains(&lang.as_str()) && rest.is_empty() {
+        let cmd = body.join("\n").trim().to_string();
+        if !cmd.is_empty() {
+            return Some((lang, cmd));
+        }
+    }
+    None
+}
+
 pub fn extract_commands(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut lines = text.lines();
     while let Some(l) = lines.next() {
         let t = l.trim_start();
-        if let Some(lang) = t.strip_prefix("```") {
-            let lang = lang.trim().to_lowercase();
+        if let Some(fence) = t.strip_prefix("```") {
             let mut body = Vec::new();
             for l2 in lines.by_ref() {
                 if l2.trim_start().starts_with("```") {
@@ -483,11 +549,8 @@ pub fn extract_commands(text: &str) -> Vec<(String, String)> {
                 }
                 body.push(l2);
             }
-            if TOOL_BLOCKS.contains(&lang.as_str()) {
-                let cmd = body.join("\n").trim().to_string();
-                if !cmd.is_empty() {
-                    out.push((lang, cmd));
-                }
+            if let Some(b) = tool_block(fence, &body) {
+                out.push(b);
             }
         }
     }
@@ -533,4 +596,30 @@ pub fn git_info(path: &str) -> Option<(String, Vec<String>)> {
     }
     branches.sort();
     Some((current, branches))
+}
+
+#[cfg(test)]
+mod tests_estado {
+    use super::*;
+
+    #[test]
+    fn le_os_blocos_de_ferramenta() {
+        let t = "Vou criar:\n```arquivo ola.py\n    print('olá')\n```\ne rodar:\n```run\npython ola.py\n```\n```python\nx=1\n```\n```arquivo\nsrc/a.txt\noi\n```";
+        let b = extract_commands(t);
+        assert_eq!(b.len(), 3, "{b:?}");
+        assert_eq!(b[0], ("arquivo".into(), "ola.py\n    print('olá')".into()));
+        assert_eq!(b[1], ("run".into(), "python ola.py".into()));
+        assert_eq!(b[2], ("arquivo".into(), "src/a.txt\noi".into()));
+    }
+
+    #[test]
+    fn estado_antigo_nao_perde_as_sessoes() {
+        // so com algumas chaves, como um arquivo de versao antiga
+        let t = r#"{"sessions":[{"id":7,"title":"Minha sessão","created":"2026-01-01","workspace":"C:/x","messages":[]}],"user_name":"Pessoa"}"#;
+        let s: State = serde_json::from_str(t).expect("deveria ler o estado parcial");
+        assert_eq!(s.sessions.len(), 1);
+        assert_eq!(s.sessions[0].title, "Minha sessão");
+        assert!(!s.providers.is_empty());
+        assert_eq!(s.zoom, 1.0);
+    }
 }

@@ -18,7 +18,7 @@ impl App {
         let t = self.terms.entry(sid).or_insert_with(|| TermState {
             lines: vec![(
                 false,
-                "Open-LLMs terminal. Commands run in the session's workspace folder.".into(),
+                "Terminal do Open-LLMs. Os comandos rodam na pasta de trabalho da sessão.".into(),
             )],
             input: String::new(),
             cwd: dir.clone(),
@@ -65,11 +65,17 @@ impl App {
                         });
                     ui.separator();
                     ui.horizontal(|ui| {
+                        let short = t
+                            .cwd
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| t.cwd.display().to_string());
                         ui.label(
-                            egui::RichText::new(format!("{}>", t.cwd.display()))
+                            egui::RichText::new(format!("{short}>"))
                                 .font(mono(13.0))
                                 .color(p.muted),
-                        );
+                        )
+                        .on_hover_text(t.cwd.display().to_string());
                         let r = ui.add(
                             egui::TextEdit::singleline(&mut t.input)
                                 .id(egui::Id::new(("term-input", sid)))
@@ -102,46 +108,52 @@ impl App {
                 });
         });
         if let Some(cmd) = run {
-            let t = self.terms.get_mut(&sid).unwrap();
-            t.history.push(cmd.clone());
-            t.hist_pos = t.history.len();
-            t.lines.push((true, format!("> {cmd}")));
-            let trimmed = cmd.trim();
-            if trimmed == "cls" || trimmed == "clear" {
-                t.lines.clear();
-            } else if trimmed == "cd"
-                || trimmed.starts_with("cd ")
-                || trimmed.starts_with("cd\\")
-                || trimmed.starts_with("cd/")
-            {
-                let target = trimmed[2..].trim().trim_matches('"');
-                if target.is_empty() {
-                    t.lines.push((false, t.cwd.display().to_string()));
-                } else {
-                    let next = if PathBuf::from(target).is_absolute() {
-                        PathBuf::from(target)
-                    } else {
-                        t.cwd.join(target)
-                    };
-                    match next.canonicalize() {
-                        Ok(n) if n.is_dir() => {
-                            t.cwd =
-                                PathBuf::from(n.display().to_string().trim_start_matches(r"\\?\"))
-                        }
-                        _ => t.lines.push((false, "Não achei essa pasta.".into())),
-                    }
-                }
+            self.term_exec(sid, cmd);
+        }
+    }
+
+    /// Roda um comando no terminal da sessao (cd e cls sao tratados aqui).
+    pub fn term_exec(&mut self, sid: u64, cmd: String) {
+        let Some(t) = self.terms.get_mut(&sid) else {
+            return;
+        };
+        t.history.push(cmd.clone());
+        t.hist_pos = t.history.len();
+        t.lines.push((true, format!("> {cmd}")));
+        let trimmed = cmd.trim();
+        if trimmed == "cls" || trimmed == "clear" {
+            t.lines.clear();
+        } else if trimmed == "cd"
+            || trimmed.starts_with("cd ")
+            || trimmed.starts_with("cd\\")
+            || trimmed.starts_with("cd/")
+        {
+            let target = trimmed[2..].trim().trim_matches('"');
+            if target.is_empty() {
+                t.lines.push((false, t.cwd.display().to_string()));
             } else {
-                t.running = true;
-                let cwd = t.cwd.clone();
-                let tx = self.tx.clone();
-                let ctx = self.ctx.clone();
-                std::thread::spawn(move || {
-                    let out = tools::run_command(&cmd, &cwd);
-                    let _ = tx.send(Bg::Term { sid, out });
-                    ctx.request_repaint();
-                });
+                let next = if PathBuf::from(target).is_absolute() {
+                    PathBuf::from(target)
+                } else {
+                    t.cwd.join(target)
+                };
+                match next.canonicalize() {
+                    Ok(n) if n.is_dir() => {
+                        t.cwd = PathBuf::from(n.display().to_string().trim_start_matches(r"\\?\"))
+                    }
+                    _ => t.lines.push((false, "Não achei essa pasta.".into())),
+                }
             }
+        } else {
+            t.running = true;
+            let cwd = t.cwd.clone();
+            let tx = self.tx.clone();
+            let ctx = self.ctx.clone();
+            std::thread::spawn(move || {
+                let out = tools::run_command(&cmd, &cwd);
+                let _ = tx.send(Bg::Term { sid, out });
+                ctx.request_repaint();
+            });
         }
     }
 
@@ -209,7 +221,10 @@ impl App {
                         }
                         if let Some((name, is_dir)) = go {
                             let path = f.dir.join(&name);
-                            if is_dir {
+                            if f.dirty && f.open.as_ref() != Some(&path) && !is_dir {
+                                // nunca jogar fora o que a pessoa escreveu sem ela pedir
+                                f.note = "Há mudanças sem salvar. Salve ou descarte antes de abrir outro arquivo.".into();
+                            } else if is_dir {
                                 f.dir = path;
                             } else {
                                 match std::fs::metadata(&path) {
@@ -217,17 +232,28 @@ impl App {
                                         f.note = "Este arquivo tem mais de 2 MB, por isso não aparece aqui.".into();
                                     }
                                     _ => match std::fs::read(&path) {
+                                        // binario ou fora do UTF-8: nao abre no editor, para um
+                                        // "Salvar" nunca estragar o arquivo
                                         Ok(bytes) if bytes.iter().take(8000).any(|b| *b == 0) => {
-                                            f.open = Some(path);
-                                            f.content.clear();
-                                            f.note = "Parece um arquivo binário, por isso não aparece aqui.".into();
-                                        }
-                                        Ok(bytes) => {
-                                            f.open = Some(path);
-                                            f.content = String::from_utf8_lossy(&bytes).to_string();
+                                            f.open = None;
                                             f.dirty = false;
-                                            f.note.clear();
+                                            f.content.clear();
+                                            f.note = format!("{name} parece um arquivo binário, por isso não abre aqui.");
                                         }
+                                        Ok(bytes) => match String::from_utf8(bytes) {
+                                            Ok(text) => {
+                                                f.open = Some(path);
+                                                f.content = text;
+                                                f.dirty = false;
+                                                f.note.clear();
+                                            }
+                                            Err(_) => {
+                                                f.open = None;
+                                                f.dirty = false;
+                                                f.content.clear();
+                                                f.note = format!("{name} não está em UTF-8. Abra num editor pelo botão de abrir a pasta.");
+                                            }
+                                        },
                                         Err(e) => f.note = e.to_string(),
                                     },
                                 }
@@ -248,6 +274,13 @@ impl App {
                                         f.note = "Salvo.".into();
                                     }
                                     Err(e) => f.note = e.to_string(),
+                                }
+                            }
+                            if f.dirty && ui.button("Descartar").on_hover_text("Volta ao que está salvo no disco").clicked() {
+                                if let Ok(t) = std::fs::read_to_string(&path) {
+                                    f.content = t;
+                                    f.dirty = false;
+                                    f.note.clear();
                                 }
                             }
                             if ui.button("Citar no chat").on_hover_text("Põe @arquivo na caixa de mensagem; o conteúdo vai para o agente").clicked() {
@@ -352,6 +385,24 @@ impl App {
         self.running_cells.insert(cell_id);
     }
 
+    /// Roda todas as celulas de codigo do caderno, em ordem.
+    pub fn run_all_cells(&mut self, sid: u64) {
+        let ids: Vec<u64> = self
+            .st
+            .session(sid)
+            .map(|s| {
+                s.cells
+                    .iter()
+                    .filter(|c| !c.markdown)
+                    .map(|c| c.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in ids {
+            self.run_cell(sid, id);
+        }
+    }
+
     pub fn notebook_pane(&mut self, ui: &mut egui::Ui, p: &Palette, sid: u64) {
         if self
             .st
@@ -388,7 +439,7 @@ impl App {
         };
         pane_frame(p).show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("▶ Run all").clicked() {
+                if ui.button("▶ Rodar todas").clicked() {
                     acts.push(NbAct::RunAll);
                 }
                 if ui.button("+ Código").clicked() {
@@ -472,7 +523,7 @@ impl App {
                                             if i > 0 && ui.small_button("↑").clicked() {
                                                 acts.push(NbAct::Up(i));
                                             }
-                                            if ui.small_button("+ below").clicked() {
+                                            if ui.small_button("+ abaixo").clicked() {
                                                 acts.push(NbAct::Add(false, Some(i + 1)));
                                             }
                                         },
@@ -533,22 +584,7 @@ impl App {
         for a in acts {
             match a {
                 NbAct::Run(id) => self.run_cell(sid, id),
-                NbAct::RunAll => {
-                    let ids: Vec<u64> = self
-                        .st
-                        .session(sid)
-                        .map(|s| {
-                            s.cells
-                                .iter()
-                                .filter(|c| !c.markdown)
-                                .map(|c| c.id)
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    for id in ids {
-                        self.run_cell(sid, id);
-                    }
-                }
+                NbAct::RunAll => self.run_all_cells(sid),
                 NbAct::Add(md, at) => {
                     let s = self.st.session_mut(sid).unwrap();
                     let cell = Cell {

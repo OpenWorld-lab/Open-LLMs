@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -191,6 +192,9 @@ func Install(tag, exe string, prog fetch.Progress) error {
 	return nil
 }
 
+// ErrMissing: o release nao tem esse arquivo.
+var ErrMissing = errors.New("o arquivo nao esta nesta versao")
+
 func sum(url, name string) (string, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
@@ -212,7 +216,7 @@ func sum(url, name string) (string, error) {
 			return strings.ToLower(f[0]), nil
 		}
 	}
-	return "", fmt.Errorf("%s nao esta em SHA256SUMS.txt", name)
+	return "", fmt.Errorf("%s: %w", name, ErrMissing)
 }
 
 func fileSHA(path string) (string, error) {

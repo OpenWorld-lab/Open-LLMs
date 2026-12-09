@@ -689,24 +689,28 @@ impl App {
         card(p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             Self::card_title(ui, p, "Créditos");
-            egui::Grid::new("credits").num_columns(3).spacing([20.0, 8.0]).striped(true).show(ui, |ui| {
-                for (name, what, lic) in [
-                    ("llama.cpp", "roda as IAs no formato GGUF", "MIT"),
-                    ("egui e eframe", "a interface da janela", "MIT ou Apache 2.0"),
-                    ("rfd", "as janelas de abrir arquivo", "MIT"),
-                    ("ureq", "as conversas com os servidores", "MIT ou Apache 2.0"),
-                    ("serde e serde_json", "guardar e ler os dados", "MIT ou Apache 2.0"),
-                    ("image", "a logo e as capturas de tela", "MIT ou Apache 2.0"),
-                    ("chrono", "datas e horas", "MIT ou Apache 2.0"),
-                    ("dirs", "achar as pastas do sistema", "MIT ou Apache 2.0"),
-                    ("Segoe UI e Segoe Fluent Icons", "letras e ícones (do próprio Windows, não vêm no app)", "Microsoft"),
-                ] {
+            // uma linha por peca, que quebra sozinha em janelas estreitas
+            for (name, what, lic) in [
+                ("llama.cpp", "roda as IAs no formato GGUF", "MIT"),
+                ("egui e eframe", "a interface da janela", "MIT ou Apache 2.0"),
+                ("rfd", "as janelas de abrir arquivo", "MIT"),
+                ("ureq", "as conversas com os servidores", "MIT ou Apache 2.0"),
+                ("serde e serde_json", "guardar e ler os dados", "MIT ou Apache 2.0"),
+                ("image", "a logo e as capturas de tela", "MIT ou Apache 2.0"),
+                ("chrono", "datas e horas", "MIT ou Apache 2.0"),
+                ("dirs", "achar as pastas do sistema", "MIT ou Apache 2.0"),
+                #[cfg(windows)]
+                ("Segoe UI e Segoe Fluent Icons", "letras e ícones (do próprio Windows, não vêm no app)", "Microsoft"),
+                #[cfg(not(windows))]
+                ("Phosphor Icons", "os ícones", "MIT"),
+            ] {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(name).color(p.text_strong).strong());
-                    ui.label(RichText::new(what).color(p.muted));
-                    ui.label(RichText::new(lic).color(p.text3));
-                    ui.end_row();
-                }
-            });
+                    ui.label(RichText::new(format!("· {lic}")).color(p.text3).size(12.5));
+                });
+                ui.add(egui::Label::new(RichText::new(what).color(p.muted).size(13.0)).wrap());
+                ui.add_space(6.0);
+            }
             ui.add_space(6.0);
             ui.label(RichText::new("Cada IA tem a licença do seu fabricante; ela aparece na página da IA no catálogo.").color(p.text3).size(12.5));
         });
@@ -786,10 +790,10 @@ impl App {
                 ui.add_space(4.0);
                 egui::Grid::new(("prov", i)).num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     ui.label("Endereço");
-                    ui.add(egui::TextEdit::singleline(&mut pr.base_url).desired_width(420.0));
+                    ui.add(egui::TextEdit::singleline(&mut pr.base_url).desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0)));
                     ui.end_row();
                     ui.label("Chave da API");
-                    ui.add(egui::TextEdit::singleline(&mut pr.api_key).password(true).desired_width(420.0).hint_text("não precisa em servidores locais"));
+                    ui.add(egui::TextEdit::singleline(&mut pr.api_key).password(true).desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0)).hint_text("cole aqui a sua chave"));
                     ui.end_row();
                 });
                 let url = pr.base_url.trim();

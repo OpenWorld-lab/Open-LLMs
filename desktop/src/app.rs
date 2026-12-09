@@ -396,6 +396,8 @@ pub struct App {
     shot: Option<PathBuf>,
     /// --enviar: mensagem que o app manda sozinho quando o motor liga (testes).
     pending_send: Option<String>,
+    /// --rodar: comando do terminal ou "todas" no caderno, para os testes
+    pending_run: Option<String>,
     frames: u32,
     shot_requested: bool,
     dirty: bool,
@@ -471,6 +473,7 @@ impl App {
             focus_composer: false,
             shot,
             pending_send: arg("--enviar"),
+            pending_run: arg("--rodar"),
             frames: 0,
             shot_requested: false,
             dirty: false,
@@ -681,7 +684,15 @@ impl App {
         }
         let mut shown = text.clone();
         for a in std::mem::take(&mut self.attachments) {
-            if let Ok(body) = std::fs::read_to_string(&a) {
+            let body = std::fs::read_to_string(&a);
+            if body.is_err() {
+                let name = a
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                self.notify(&format!("Não anexei {name}: só arquivos de texto (UTF-8)"));
+            }
+            if let Ok(body) = body {
                 context.push_str(&format!(
                     "\n\n<attachment name=\"{}\">\n{}\n</attachment>",
                     a.display(),
@@ -917,7 +928,7 @@ impl App {
                 let runs = m.mode.runs_commands();
                 m.commands = extract_commands(&m.content)
                     .into_iter()
-                    .filter(|(k, _)| runs || k != "run")
+                    .filter(|(k, _)| runs || (k != "run" && k != "arquivo"))
                     .map(|(kind, cmd)| Command {
                         cmd,
                         status: CmdStatus::Waiting,
@@ -986,6 +997,7 @@ impl App {
                         out
                     }
                     "busca" => tools::web_search(&cmd),
+                    "arquivo" => tools::write_file(&dir, &cmd),
                     _ => tools::run_command(&cmd, &dir),
                 };
                 let _ = tx.send(Bg::Cmd {
@@ -1017,6 +1029,9 @@ impl App {
                                 let head = match c.kind.as_str() {
                                     "web" => format!("[página {}]", c.cmd),
                                     "busca" => format!("[busca: {}]", c.cmd),
+                                    "arquivo" => {
+                                        format!("[arquivo {}]", c.cmd.lines().next().unwrap_or(""))
+                                    }
                                     _ => format!("$ {}", c.cmd),
                                 };
                                 r.push_str(&format!(
@@ -3079,22 +3094,35 @@ impl App {
         };
         while let Some(line) = lines.next() {
             let t = line.trim_start();
-            if let Some(lang) = t.strip_prefix("```") {
+            if let Some(fence) = t.strip_prefix("```") {
                 flush(ui, &mut para);
-                let lang = lang.trim().to_lowercase();
-                let mut code = Vec::new();
+                let mut body = Vec::new();
                 for l in lines.by_ref() {
                     if l.trim_start().starts_with("```") {
                         break;
                     }
-                    code.push(l);
+                    body.push(l);
                 }
-                let code = code.join("\n");
+                let block = crate::model::tool_block(fence, &body);
+                let mut lang = fence.trim().to_lowercase();
+                let mut code = body.join("\n");
+                let mut file_path = String::new();
+                if let Some((kind, text)) = &block {
+                    lang = kind.clone();
+                    if kind == "arquivo" {
+                        let (path, content) = text.split_once('\n').unwrap_or((text, ""));
+                        file_path = path.to_string();
+                        code = content.to_string();
+                    }
+                }
                 // liga o bloco ao comando extraido (na mesma ordem, mesmo tipo e texto)
                 let ci = next_cmd;
-                let cmd = cmds
-                    .get(ci)
-                    .filter(|c| c.kind == lang && c.cmd == code.trim());
+                let cmd = cmds.get(ci).filter(|c| {
+                    block
+                        .as_ref()
+                        .map(|(k, t)| &c.kind == k && &c.cmd == t)
+                        .unwrap_or(false)
+                });
                 if cmd.is_some() {
                     next_cmd += 1;
                 }
@@ -3110,6 +3138,7 @@ impl App {
                             let label = match (is_run, lang.as_str()) {
                                 (true, "web") => "Abrir página".to_string(),
                                 (true, "busca") => "Pesquisar na web".to_string(),
+                                (true, "arquivo") => format!("Criar arquivo · {file_path}"),
                                 (true, _) => "Comando".to_string(),
                                 (false, "") => "código".into(),
                                 _ => lang.clone(),
@@ -3249,6 +3278,9 @@ impl App {
         ctx.request_repaint();
         let now = ctx.input(|i| i.time);
         let busy = self.pending_send.is_some()
+            || self.pending_run.is_some()
+            || !self.running_cells.is_empty()
+            || self.terms.values().any(|t| t.running)
             || !self.streams.is_empty()
             || self
                 .st
@@ -3306,6 +3338,23 @@ impl eframe::App for App {
             if let Some(t) = self.pending_send.take() {
                 let sid = self.new_session(PaneKind::Agent);
                 self.send_prompt(sid, t);
+            }
+        }
+        if self.frames > 10 {
+            if let View::Session(sid) = self.view {
+                if let Some(cmd) = self.pending_run.take() {
+                    let pane = self
+                        .st
+                        .session(sid)
+                        .and_then(|s| s.panes.get(s.active_pane).copied());
+                    match pane {
+                        Some(PaneKind::Terminal) => self.term_exec(sid, cmd),
+                        Some(PaneKind::Notebook) => self.run_all_cells(sid),
+                        _ => {}
+                    }
+                }
+            } else {
+                self.pending_run = None;
             }
         }
         self.shortcuts(ctx);

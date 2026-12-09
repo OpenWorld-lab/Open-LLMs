@@ -66,14 +66,14 @@ Além da interface no terminal, o Open-LLMs tem um app de janela para Windows, M
 open-llms app
 ```
 
-Na primeira vez ele baixa o app (uma vez só, e confere o arquivo). O app liga o motor do Open-LLMs sozinho e desliga junto quando você fecha a janela; as IAs são as mesmas do terminal, na mesma pasta.
+Na primeira vez ele baixa o app (uma vez só, e confere o arquivo). O app sai para Windows e Linux em toda versão; o do Mac sai quando o GitHub tem máquina Mac livre para compilar. O app liga o motor do Open-LLMs sozinho e desliga junto quando você fecha a janela; as IAs são as mesmas do terminal, na mesma pasta.
 
 <p align="center"><img src="docs/img/5-app-inicio.png" width="820" alt="Tela inicial do app do Open-LLMs"></p>
 
 O que dá para fazer nele:
 
 - **Conversar com as IAs do catálogo.** A IA que ainda não foi baixada baixa sozinha na primeira mensagem, com a barra de andamento. Quem pensa antes de responder (como o DeepSeek-R1) mostra o raciocínio fechado, para abrir se quiser.
-- **Um agente que trabalha numa pasta sua.** No modo Código ele escreve comandos (no PowerShell, no Windows), o app mostra cada um e roda quando você aprova, ou sozinho no modo Automático. Os modos Planejar, Perguntar e Depurar mudam o jeito de trabalhar.
+- **Um agente que trabalha numa pasta sua.** No modo Código ele cria e reescreve arquivos (só dentro da pasta de trabalho) e roda comandos (no PowerShell, no Windows); o app mostra cada passo e faz quando você aprova, ou sozinho no modo Automático. Os modos Planejar, Perguntar e Depurar mudam o jeito de trabalhar.
 - **Acesso à internet.** O agente pesquisa na web e abre páginas para ler; a página aberta também aparece no painel Navegador da sessão.
 - **Painéis em cada sessão:** Terminal, Caderno (Python, guardando as variáveis entre células), Navegador e Arquivos (ler, editar e citar no chat com `@arquivo`).
 - **Memória**, a mesma do terminal: o que as IAs lembram de você entre conversas, em Configurações → Motor do Open-LLMs.

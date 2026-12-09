@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -61,6 +62,9 @@ func Install(home, version string, prog fetch.Progress) (string, error) {
 		return "", err
 	}
 	if err := update.Fetch(tag, Asset(), dest, prog); err != nil {
+		if errors.Is(err, update.ErrMissing) {
+			return "", fmt.Errorf("a versao %s ainda nao tem o app de janela para %s/%s; use a interface do terminal (open-llms) ou tente de novo depois de atualizar (open-llms atualizar)", tag, runtime.GOOS, runtime.GOARCH)
+		}
 		return "", fmt.Errorf("nao consegui baixar o app: %w", err)
 	}
 	old, _ := filepath.Glob(filepath.Join(home, "app", "*"))

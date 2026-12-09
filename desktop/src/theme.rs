@@ -403,6 +403,7 @@ pub fn icon_font(size: f32) -> FontId {
 }
 
 /// Segoe Fluent / MDL2 icon code points.
+#[cfg(windows)]
 pub mod ic {
     pub const SIDEBAR: char = '\u{E90C}';
     pub const CHAT: char = '\u{E8BD}';
@@ -442,6 +443,49 @@ pub mod ic {
     pub const BACK: char = '\u{E72B}';
     pub const OPEN: char = '\u{E8A7}';
     pub const STAR: char = '\u{E734}';
+}
+
+/// Phosphor (licenca MIT), no Mac e no Linux, onde a fonte da Segoe nao existe.
+#[cfg(not(windows))]
+pub mod ic {
+    pub const SIDEBAR: char = '\u{EAB6}';
+    pub const CHAT: char = '\u{E168}';
+    pub const SEARCH: char = '\u{E30C}';
+    pub const BOOKMARK: char = '\u{E0EA}';
+    pub const GRID: char = '\u{E464}';
+    pub const CHEVRON: char = '\u{E136}';
+    pub const FILTER: char = '\u{E266}';
+    pub const ARCHIVE: char = '\u{E00C}';
+    pub const SETTINGS: char = '\u{E270}';
+    pub const FOLDER: char = '\u{E24A}';
+    pub const LAPTOP: char = '\u{E586}';
+    pub const BRANCH: char = '\u{E278}';
+    pub const ADD: char = '\u{E3D4}';
+    pub const CODE: char = '\u{E1BC}';
+    pub const PLAN: char = '\u{EADC}';
+    pub const ASK: char = '\u{E3E8}';
+    pub const DEBUG: char = '\u{E5F4}';
+    pub const ROBOT: char = '\u{E762}';
+    pub const HAND: char = '\u{E298}';
+    pub const AUTO: char = '\u{E2DE}';
+    pub const TERMINAL: char = '\u{EAE8}';
+    pub const NOTEBOOK: char = '\u{E34E}';
+    pub const GLOBE: char = '\u{E288}';
+    pub const FILES: char = '\u{E710}';
+    pub const DOC: char = '\u{E230}';
+    pub const MIN: char = '\u{E32A}';
+    pub const MAX: char = '\u{E45E}';
+    pub const RESTORE: char = '\u{E1CE}';
+    pub const CLOSE: char = '\u{E4F6}';
+    pub const COPY: char = '\u{E1CA}';
+    pub const CHECK: char = '\u{E182}';
+    pub const CANCEL: char = '\u{E4F6}';
+    pub const PLAY: char = '\u{E3D0}';
+    pub const REFRESH: char = '\u{E036}';
+    pub const DELETE: char = '\u{E4A6}';
+    pub const BACK: char = '\u{E058}';
+    pub const OPEN: char = '\u{E5DE}';
+    pub const STAR: char = '\u{E46A}';
 }
 
 pub fn apply(ctx: &egui::Context, dark: bool) {
@@ -522,8 +566,17 @@ pub fn install_fonts(ctx: &egui::Context) {
     let has_ui = load("ui", &["segoeui.ttf"]);
     let has_sb = load("ui-semibold", &["seguisb.ttf", "segoeuib.ttf"]);
     let has_sym = load("symbols", &["seguisym.ttf"]);
+    #[cfg(windows)]
     let has_icons = load("icons", &["SegoeIcons.ttf", "segmdl2.ttf"]);
     let has_mono = load("mono", &["CascadiaMono.ttf", "consola.ttf"]);
+    #[cfg(not(windows))]
+    let has_icons = {
+        fonts.font_data.insert(
+            "icons".to_owned(),
+            Arc::new(egui_phosphor::Variant::Regular.font_data()),
+        );
+        true
+    };
 
     let base_prop = fonts
         .families
