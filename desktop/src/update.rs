@@ -203,10 +203,14 @@ pub fn update_engine(engine: Option<PathBuf>) {
 }
 
 /// Abre o app de novo (a versao nova) com os mesmos argumentos.
+/// Marca a copia que acabou de ser reaberta pela atualizacao (nao reabre de novo).
+pub const RESTARTED: &str = "OPEN_LLMS_REABERTO";
+
 pub fn restart() -> Result<(), String> {
     let e = exe()?;
     std::process::Command::new(e)
         .args(std::env::args().skip(1))
+        .env(RESTARTED, "1")
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())

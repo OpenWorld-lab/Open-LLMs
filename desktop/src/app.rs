@@ -15,6 +15,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
+/// De quanto em quanto tempo o app confere se saiu versao nova (cada mudanca
+/// no codigo publica uma).
+const UPDATE_EVERY: f64 = 30.0 * 60.0;
+
 pub enum Bg {
     Llm {
         sid: u64,
@@ -469,6 +473,9 @@ pub struct App {
     pub new_skill: String,
     pub upd: UpdState,
     last_upd_check: f64,
+    /// A pessoa ja mexeu no app nesta vez (tecla, clique)? Se nao, uma versao
+    /// nova achada ao abrir e aplicada na hora, reabrindo sozinho.
+    touched: bool,
 }
 
 impl App {
@@ -560,6 +567,7 @@ impl App {
             new_skill: String::new(),
             upd: UpdState::Idle,
             last_upd_check: 0.0,
+            touched: false,
         };
         // --tela: abre direto numa tela (para as fotos do README e os testes)
         match arg("--tela").as_deref() {
@@ -1620,10 +1628,21 @@ impl App {
                 }
                 Bg::Update { manual, result } => match result {
                     Ok(Some(v)) => {
-                        self.notify(format!(
-                            "A versão {v} foi instalada. Reinicie o app para usar."
-                        ));
-                        self.upd = UpdState::Ready(v);
+                        // acabou de abrir e ninguem mexeu ainda: ja abre na versao nova
+                        let fresh = !manual
+                            && !self.touched
+                            && self.shot.is_none()
+                            && self.streams.is_empty()
+                            && self.pending_send.is_none()
+                            && std::env::var_os(update::RESTARTED).is_none();
+                        self.upd = UpdState::Ready(v.clone());
+                        if fresh {
+                            self.restart_now();
+                        } else {
+                            self.notify(format!(
+                                "A versão {v} foi instalada. Reinicie o app para usar."
+                            ));
+                        }
                     }
                     Ok(None) => {
                         if manual {
@@ -3837,9 +3856,23 @@ impl eframe::App for App {
         if self.shot.is_none()
             && self.st.auto_update
             && update::possible()
-            && now - self.last_upd_check > 6.0 * 3600.0
+            && now - self.last_upd_check > UPDATE_EVERY
         {
             self.check_update(false);
+        }
+        if !self.touched
+            && ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key { pressed: true, .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::PointerButton { pressed: true, .. }
+                    )
+                })
+            })
+        {
+            self.touched = true;
         }
         self.shortcuts(ctx);
         if ctx.input(|i| !i.events.is_empty()) {
