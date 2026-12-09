@@ -409,6 +409,11 @@ pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("OPEN_LLMS_APP_DATA").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
     }
+    // nos testes, nunca a pasta de verdade da pessoa (mesmo se um teste
+    // apagar a variavel enquanto outro roda)
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("open-llms-testes-{}", std::process::id()));
+    }
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("Open-LLMs")

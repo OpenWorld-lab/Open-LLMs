@@ -44,12 +44,20 @@ struct Host {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// Pasta do login. OPEN_LLMS_CHATGPT_DIR troca a pasta (o teste usa uma so dele).
+fn dir() -> PathBuf {
+    match std::env::var_os("OPEN_LLMS_CHATGPT_DIR").filter(|d| !d.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => crate::model::data_dir(),
+    }
+}
+
 fn creds_file() -> PathBuf {
-    crate::model::data_dir().join("chatgpt-acesso.json")
+    dir().join("chatgpt-acesso.json")
 }
 
 fn host_file() -> PathBuf {
-    crate::model::data_dir().join("chatgpt-pc.json")
+    dir().join("chatgpt-pc.json")
 }
 
 fn read<T: for<'a> Deserialize<'a>>(p: &PathBuf) -> Option<T> {
@@ -406,7 +414,7 @@ mod tests {
     fn login_renovacao_e_ias() {
         let dir = std::env::temp_dir().join(format!("ol-chatgpt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::env::set_var("OPEN_LLMS_APP_DATA", &dir);
+        std::env::set_var("OPEN_LLMS_CHATGPT_DIR", &dir);
         let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", srv.local_addr().unwrap().port());
         std::env::set_var("OPEN_LLMS_CHATGPT_AUTH", &base);
