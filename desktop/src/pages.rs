@@ -164,7 +164,7 @@ impl App {
                         if ui.link(RichText::new(&s.title).color(p.text_strong)).clicked() {
                             open = Some(s.id);
                         }
-                        if ui.small_button("Tirar").clicked() {
+                        if theme::small_button(ui, p, "Tirar").clicked() {
                             unbookmark = Some(s.id);
                         }
                     });
@@ -180,13 +180,13 @@ impl App {
                         ui.label(RichText::new(tools::clip(&item.text, 1200)).color(p.text));
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(format!("De {}", item.session_title)).color(p.muted).size(12.5));
-                            if ui.small_button("Abrir conversa").clicked() {
+                            if theme::small_button(ui, p, "Abrir conversa").clicked() {
                                 open = Some(item.session);
                             }
-                            if ui.small_button("Copiar").clicked() {
+                            if theme::small_button(ui, p, "Copiar").clicked() {
                                 copy = Some(item.text.clone());
                             }
-                            if ui.small_button("Apagar").clicked() {
+                            if theme::small_button(ui, p, "Apagar").clicked() {
                                 remove = Some(i);
                             }
                         });
@@ -494,7 +494,7 @@ impl App {
                     ui.label(RichText::new("•").color(p.text3));
                     ui.add(egui::Label::new(RichText::new(f).color(p.text)).wrap());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Esquecer").clicked() {
+                        if theme::small_button(ui, p, "Esquecer").clicked() {
                             del = Some(i);
                         }
                     });
@@ -503,7 +503,7 @@ impl App {
             ui.add_space(8.0);
             let mut add = false;
             ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.mem_input).hint_text("Ex.: Prefiro respostas curtas").desired_width(ui.available_width() - 110.0));
+                let r = ui.add(egui::TextEdit::singleline(&mut self.mem_input).margin(theme::FIELD).hint_text("Ex.: Prefiro respostas curtas").desired_width(ui.available_width() - 110.0));
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     add = true;
                 }
@@ -543,11 +543,17 @@ impl App {
                 .spacing([16.0, 10.0])
                 .show(ui, |ui| {
                     ui.label("Nome");
-                    ui.add(egui::TextEdit::singleline(&mut self.st.user_name).desired_width(320.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.st.user_name)
+                            .margin(theme::FIELD)
+                            .desired_width(320.0),
+                    );
                     ui.end_row();
                     ui.label("E-mail");
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.st.user_email).desired_width(320.0),
+                        egui::TextEdit::singleline(&mut self.st.user_email)
+                            .margin(theme::FIELD)
+                            .desired_width(320.0),
                     );
                     ui.end_row();
                 });
@@ -635,7 +641,9 @@ impl App {
         card(p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.checkbox(
+                theme::switch_label(
+                    ui,
+                    p,
                     &mut self.st.archive_inactive,
                     "Arquivar sessões paradas há mais de",
                 );
@@ -754,6 +762,7 @@ impl App {
                 ui.label(RichText::new(label).strong());
                 ui.add(
                     egui::TextEdit::multiline(text)
+                        .margin(theme::FIELD)
                         .desired_width(f32::INFINITY)
                         .desired_rows(4),
                 );
@@ -778,7 +787,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 if pr.id == engine::PROVIDER {
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut pr.enabled, "");
+                        theme::switch(ui, p, &mut pr.enabled);
                         ui.label(RichText::new(&pr.name).font(theme::strong(15.0)).color(p.text_strong));
                         theme::badge(ui, "NESTE PC", p.primary_ink, p.primary_subtle);
                     });
@@ -790,14 +799,14 @@ impl App {
                     return;
                 }
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut pr.enabled, "");
-                    ui.add(egui::TextEdit::singleline(&mut pr.name).desired_width(220.0).font(theme::strong(15.0)));
+                    theme::switch(ui, p, &mut pr.enabled);
+                    ui.add(egui::TextEdit::singleline(&mut pr.name).margin(theme::FIELD).desired_width(220.0).font(theme::strong(15.0)));
                     egui::ComboBox::from_id_salt(("kind", i)).selected_text(pr.kind.label()).width(250.0).show_ui(ui, |ui| {
                         ui.selectable_value(&mut pr.kind, ProviderKind::OpenAiCompatible, ProviderKind::OpenAiCompatible.label());
                         ui.selectable_value(&mut pr.kind, ProviderKind::AnthropicMessages, ProviderKind::AnthropicMessages.label());
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Apagar").clicked() {
+                        if theme::small_button(ui, p, "Apagar").clicked() {
                             remove = Some(i);
                         }
                     });
@@ -805,10 +814,10 @@ impl App {
                 ui.add_space(4.0);
                 egui::Grid::new(("prov", i)).num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     ui.label("Endereço");
-                    ui.add(egui::TextEdit::singleline(&mut pr.base_url).desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0)));
+                    ui.add(egui::TextEdit::singleline(&mut pr.base_url).margin(theme::FIELD).desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0)));
                     ui.end_row();
                     ui.label("Chave da API");
-                    ui.add(egui::TextEdit::singleline(&mut pr.api_key).password(true).desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0)).hint_text("cole aqui a sua chave"));
+                    ui.add(egui::TextEdit::singleline(&mut pr.api_key).margin(theme::FIELD).password(true).desired_width((ui.available_width() - 8.0).clamp(160.0, 420.0)).hint_text("cole aqui a sua chave"));
                     ui.end_row();
                 });
                 let url = pr.base_url.trim();
@@ -823,7 +832,7 @@ impl App {
                     let status = self.model_status.get(&pr.id).cloned().unwrap_or_else(|| format!("{} IAs conhecidas", pr.models.len()));
                     ui.label(RichText::new(status).color(p.text3).size(12.5));
                     if let Some(first) = pr.models.first() {
-                        if ui.small_button("Usar a primeira").clicked() {
+                        if theme::small_button(ui, p, "Usar a primeira").clicked() {
                             use_it = Some((pr.id.clone(), first.clone()));
                         }
                     }
@@ -942,8 +951,7 @@ impl App {
                 ui.horizontal(|ui| {
                     if s.plugin.is_empty() {
                         let mut on = s.enabled;
-                        if ui
-                            .checkbox(&mut on, "")
+                        if theme::switch(ui, p, &mut on)
                             .on_hover_text("Ligar ou desligar")
                             .changed()
                         {
@@ -1079,20 +1087,20 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if s.enabled && ui.small_button("Religar").clicked() {
+                    if s.enabled && theme::small_button(ui, p, "Religar").clicked() {
                         reconnect = Some(s.name.clone());
                     }
                     if s.is_http()
                         && crate::mcp_auth::has_login(&s.command)
-                        && ui.small_button("Sair da conta").clicked()
+                        && theme::small_button(ui, p, "Sair da conta").clicked()
                     {
                         logout = Some(s.name.clone());
                     }
                     if s.plugin.is_empty() {
-                        if ui.small_button("Editar").clicked() {
+                        if theme::small_button(ui, p, "Editar").clicked() {
                             edit = Some(s.clone());
                         }
-                        if ui.small_button("Apagar").clicked() {
+                        if theme::small_button(ui, p, "Apagar").clicked() {
                             remove = Some(s.name.clone());
                         }
                     } else {
@@ -1152,13 +1160,13 @@ impl App {
             let f = &mut self.mcp_form;
             egui::Grid::new("mcp-form").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                 ui.label("Nome");
-                ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(w).hint_text("arquivos"));
+                ui.add(egui::TextEdit::singleline(&mut f.name).margin(theme::FIELD).desired_width(w).hint_text("arquivos"));
                 ui.end_row();
                 ui.label("Comando ou endereço");
-                ui.add(egui::TextEdit::singleline(&mut f.command).desired_width(w).font(theme::mono(13.0)).hint_text("npx -y @modelcontextprotocol/server-filesystem C:\\pasta"));
+                ui.add(egui::TextEdit::singleline(&mut f.command).margin(theme::FIELD).desired_width(w).font(theme::mono(13.0)).hint_text("npx -y @modelcontextprotocol/server-filesystem C:\\pasta"));
                 ui.end_row();
                 ui.label("Variáveis");
-                ui.add(egui::TextEdit::multiline(&mut f.env).desired_width(w).desired_rows(2).font(theme::mono(13.0)).hint_text("NOME=valor, uma por linha (opcional)"));
+                ui.add(egui::TextEdit::multiline(&mut f.env).margin(theme::FIELD).desired_width(w).desired_rows(2).font(theme::mono(13.0)).hint_text("NOME=valor, uma por linha (opcional)"));
                 ui.end_row();
             });
             ui.add_space(4.0);
@@ -1240,13 +1248,13 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     let mut on = !self.st.skills_off.contains(&s.name);
-                    if ui.checkbox(&mut on, "").on_hover_text("Ligar ou desligar").changed() {
+                    if theme::switch(ui, p, &mut on).on_hover_text("Ligar ou desligar").changed() {
                         toggle = Some((s.name.clone(), on));
                     }
                     ui.label(RichText::new(&s.name).font(theme::strong(14.5)).color(p.text_strong));
                     theme::badge(ui, &s.origin.to_uppercase(), p.primary_ink, p.primary_subtle);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Abrir pasta").clicked() {
+                        if theme::small_button(ui, p, "Abrir pasta").clicked() {
                             open = Some(s.dir.clone());
                         }
                     });
@@ -1273,13 +1281,17 @@ impl App {
         card(p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             Self::card_title(ui, p, "Nova skill");
-            ui.horizontal_wrapped(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.new_skill).desired_width(220.0).hint_text("nome da skill"));
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - 90.0).clamp(160.0, 460.0);
+                let r = ui.add(egui::TextEdit::singleline(&mut self.new_skill).margin(theme::FIELD).desired_width(w).hint_text("nome da skill, ex.: revisar-texto"));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let ok = !self.new_skill.trim().is_empty();
                 if theme::primary_button(ui, p, "Criar", ok).clicked() || (enter && ok) {
                     create = true;
                 }
+            });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
                 if theme::ghost_button(ui, p, "Importar uma pasta…", true).clicked() {
                     import = true;
                 }
@@ -1337,10 +1349,11 @@ impl App {
         card(p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             Self::card_title(ui, p, "Instalar");
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.plugin_url)
-                        .desired_width((ui.available_width() - 150.0).clamp(200.0, 420.0))
+                        .margin(theme::FIELD)
+                        .desired_width((ui.available_width() - 150.0).clamp(180.0, 460.0))
                         .hint_text("https://github.com/pessoa/plugin"),
                 );
                 if self.plugin_busy {
@@ -1357,7 +1370,7 @@ impl App {
                     from_git = true;
                 }
             });
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             if theme::ghost_button(ui, p, "Instalar de uma pasta…", !self.plugin_busy).clicked() {
                 from_folder = true;
             }
@@ -1412,8 +1425,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let mut on = pl.enabled;
-                    if ui
-                        .checkbox(&mut on, "")
+                    if theme::switch(ui, p, &mut on)
                         .on_hover_text("Ligar ou desligar")
                         .changed()
                     {
@@ -1459,17 +1471,20 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.small_button("Abrir pasta").clicked() {
+                    if theme::small_button(ui, p, "Abrir pasta").clicked() {
                         open = Some(pl.dir.clone());
                     }
                     let confirming = self.confirm_remove.as_deref() == Some(pl.id.as_str());
-                    if ui
-                        .small_button(if confirming {
+                    if theme::small_button(
+                        ui,
+                        p,
+                        if confirming {
                             "Confirmar: remover"
                         } else {
                             "Remover"
-                        })
-                        .clicked()
+                        },
+                    )
+                    .clicked()
                     {
                         remove = Some((pl.id.clone(), confirming));
                     }
@@ -1524,7 +1539,7 @@ impl App {
                 ui.add(egui::Label::new(RichText::new("Esta cópia foi compilada a mão, então não se atualiza sozinha. As versões publicadas (uma a cada mudança no código) se atualizam.").color(p.muted).size(13.0)).wrap());
                 return;
             }
-            ui.checkbox(&mut self.st.auto_update, "Atualizar sozinho (confere ao abrir e a cada 6 horas)");
+            theme::switch_label(ui, p, &mut self.st.auto_update, "Atualizar sozinho (confere ao abrir e a cada 6 horas)");
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| match &self.upd {
                 UpdState::Ready(v) => {

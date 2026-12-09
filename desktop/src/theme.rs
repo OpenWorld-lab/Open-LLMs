@@ -629,3 +629,89 @@ pub fn install_fonts(ctx: &egui::Context) {
     }
     ctx.set_fonts(fonts);
 }
+
+/// Margem de dentro dos campos de texto: o texto respira e o campo fica da
+/// altura dos botoes ao lado.
+pub const FIELD: egui::Margin = egui::Margin {
+    left: 12,
+    right: 12,
+    top: 8,
+    bottom: 8,
+};
+
+/// Botao pequeno das acoes de um cartao (Abrir pasta, Editar, Apagar...).
+pub fn small_button(ui: &mut egui::Ui, p: &Palette, text: &str) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), strong(13.0), p.text);
+    let size = Vec2::new(galley.size().x + 24.0, 30.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let ctx = ui.ctx().clone();
+    let hov = ctx.animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.15);
+    let press = ctx.animate_bool_with_time(
+        resp.id.with("press"),
+        resp.is_pointer_button_down_on(),
+        0.08,
+    );
+    let r = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.03 * press));
+    let radius = CornerRadius::same(8);
+    ui.painter()
+        .rect_filled(r, radius, lerp(p.chip, p.hover, hov));
+    ui.painter().rect_stroke(
+        r,
+        radius,
+        Stroke::new(1.0_f32, lerp(p.panel_border, p.border_strong, hov)),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter()
+        .galley(r.center() - galley.size() / 2.0, galley, p.text);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Interruptor de ligar e desligar, no lugar da caixinha de marcar.
+pub fn switch(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> egui::Response {
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(38.0, 22.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("on"), *on, 0.15);
+    let hov = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.15);
+    let track = lerp(lerp(p.chip, p.hover, hov), ACTION, t);
+    let radius = CornerRadius::same(11);
+    ui.painter().rect_filled(rect, radius, track);
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, lerp(p.border_strong, ACTION, t)),
+        egui::StrokeKind::Inside,
+    );
+    let x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
+    ui.painter().circle_filled(
+        egui::pos2(x, rect.center().y),
+        8.0,
+        lerp(p.text3, Color32::WHITE, t),
+    );
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, ""));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Interruptor com o texto ao lado (clicar no texto tambem liga e desliga).
+pub fn switch_label(ui: &mut egui::Ui, p: &Palette, on: &mut bool, text: &str) -> egui::Response {
+    ui.horizontal(|ui| {
+        let mut r = switch(ui, p, on);
+        ui.add_space(4.0);
+        let l =
+            ui.add(egui::Label::new(egui::RichText::new(text).color(p.text)).sense(Sense::click()));
+        if l.clicked() {
+            *on = !*on;
+            r.mark_changed();
+        }
+        r
+    })
+    .inner
+}

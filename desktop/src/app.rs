@@ -2922,6 +2922,7 @@ impl App {
         ui.add(
             egui::TextEdit::singleline(&mut self.model_filter)
                 .hint_text("Buscar IA")
+                .margin(theme::FIELD)
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(6.0);
