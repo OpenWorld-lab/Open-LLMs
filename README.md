@@ -66,7 +66,7 @@ Além da interface no terminal, o Open-LLMs tem um app de janela para Windows, M
 open-llms app
 ```
 
-Na primeira vez ele baixa o app (uma vez só, e confere o arquivo). O app sai para Windows e Linux em toda versão; o do Mac sai quando o GitHub tem máquina Mac livre para compilar. O app liga o motor do Open-LLMs sozinho e desliga junto quando você fecha a janela; as IAs são as mesmas do terminal, na mesma pasta.
+Na primeira vez ele baixa o app (uma vez só, e confere o arquivo). O app sai em toda versão para Windows, Linux e Mac (chip Apple e Intel). O app liga o motor do Open-LLMs sozinho e desliga junto quando você fecha a janela; as IAs são as mesmas do terminal, na mesma pasta.
 
 <p align="center"><img src="docs/img/5-app-inicio.png" width="820" alt="Tela inicial do app do Open-LLMs"></p>
 
