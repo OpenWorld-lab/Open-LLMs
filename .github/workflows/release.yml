@@ -30,10 +30,10 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       skip: ${{ steps.v.outputs.skip }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Escolher a versao
@@ -72,7 +72,7 @@ jobs:
             GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${name}${ext}" ./cmd/open-llms
           done
           ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: steps.v.outputs.skip != '1'
         with:
           name: cli
@@ -86,17 +86,20 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { runner: windows-latest, asset: open-llms-app-windows-amd64.exe, bin: open-llms-app.exe }
-          - { runner: macos-14, asset: open-llms-app-darwin-arm64, bin: open-llms-app }
-          - { runner: macos-13, asset: open-llms-app-darwin-amd64, bin: open-llms-app }
-          - { runner: ubuntu-22.04, asset: open-llms-app-linux-amd64, bin: open-llms-app }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, asset: open-llms-app-windows-amd64.exe, bin: open-llms-app.exe, test: true }
+          - { runner: macos-latest, target: aarch64-apple-darwin, asset: open-llms-app-darwin-arm64, bin: open-llms-app, test: true }
+          # Mac com Intel: compilado no mesmo Mac (o GitHub nao tem mais maquina Intel)
+          - { runner: macos-latest, target: x86_64-apple-darwin, asset: open-llms-app-darwin-amd64, bin: open-llms-app, test: false }
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, asset: open-llms-app-linux-amd64, bin: open-llms-app, test: true }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Bibliotecas do Linux
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - name: Testes e compilacao
         working-directory: desktop
         shell: bash
@@ -104,11 +107,11 @@ jobs:
           OPEN_LLMS_VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -eu
-          cargo test --release
-          cargo build --release
+          if [ "${{ matrix.test }}" = true ]; then cargo test --release; fi
+          cargo build --release --target "${{ matrix.target }}"
           mkdir -p ../app-dist
-          cp "target/release/${{ matrix.bin }}" "../app-dist/${{ matrix.asset }}"
-      - uses: actions/upload-artifact@v4
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "../app-dist/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v5
         with:
           name: ${{ matrix.asset }}
           path: app-dist/*
@@ -118,8 +121,8 @@ jobs:
     if: needs.build.outputs.skip != '1'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
         with:
           path: dist
           merge-multiple: true
