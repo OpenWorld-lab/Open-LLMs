@@ -1,0 +1,51 @@
+package catalog
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/OpenWorld-lab/Open-LLMs/gguf"
+)
+
+// LocalDir e a subpasta de models com as IAs convertidas pelo usuario.
+const LocalDir = "convertidas"
+
+// LocalFamily e o nome do grupo dessas IAs no seletor.
+const LocalFamily = "Suas IAs"
+
+// arquiteturas que o motor proprio roda
+var motorArchs = map[string]bool{"gemma4": true, "llama": true, "qwen2": true, "qwen3": true, "phi3": true}
+
+// LoadLocal acrescenta a Models as IAs convertidas que estao em modelDir/convertidas.
+func LoadLocal(modelDir string) {
+	paths, _ := filepath.Glob(filepath.Join(modelDir, LocalDir, "*.gguf"))
+	sort.Strings(paths)
+	for _, p := range paths {
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		id := strings.TrimSuffix(filepath.Base(p), ".gguf")
+		if _, ok := ByID(id); ok {
+			continue
+		}
+		label, arch := id, ""
+		if g, err := gguf.Open(p); err == nil {
+			if n := g.String("general.name"); n != "" {
+				label = n
+			}
+			arch = g.String("general.architecture")
+			g.Close()
+		} else {
+			continue // arquivo quebrado ou pela metade
+		}
+		Models = append(Models, Model{
+			ID: id, Family: LocalFamily, Label: label,
+			File:   filepath.ToSlash(filepath.Join(LocalDir, filepath.Base(p))),
+			SizeGB: float64(st.Size()) / (1 << 30),
+			Strong: "Convertida por você a partir do Hugging Face.", OwnMotor: motorArchs[arch], Local: true,
+		})
+	}
+}

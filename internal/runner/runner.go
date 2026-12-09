@@ -81,6 +81,9 @@ func (r Runner) InstallModel(m catalog.Model, prog fetch.Progress) error {
 	if r.HasModel(m) {
 		return nil
 	}
+	if m.Local {
+		return fmt.Errorf("o arquivo de %s sumiu; converta de novo com open-llms converter", m.Label)
+	}
 	url := fmt.Sprintf("https://huggingface.co/%s/resolve/main/%s", m.Repo, m.File)
 	return fetch.Download(url, r.ModelPath(m), prog)
 }

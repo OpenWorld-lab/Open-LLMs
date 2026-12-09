@@ -4,8 +4,10 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/OpenWorld-lab/Open-LLMs/convert"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/chat"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
@@ -26,6 +28,10 @@ const usage = `Open-LLMs: IAs no seu PC, so com o processador e a RAM.
   open-llms serve <id>      interface web e API em http://localhost:8080
   open-llms motor <id>      chat no motor proprio do Open-LLMs (experimental)
   open-llms info            mostra o que foi detectado neste PC
+  open-llms converter <usuario/modelo> [q4_0|q8_0|f16]
+                            baixa um modelo do Hugging Face e converte para o
+                            Open-LLMs (Qwen3, Qwen2.5, DeepSeek-R1 Distill, Llama 3);
+                            aceita tambem uma pasta com config.json e .safetensors
   open-llms atualizar       instala a ultima versao do Open-LLMs agora
 
 Os arquivos ficam em %s (mude com OPEN_LLMS_HOME).
@@ -41,6 +47,7 @@ func main() {
 		R    runner.Runner
 		Info sys.Info
 	}{runner.Runner{Home: home}, sys.Detect(home)}
+	catalog.LoadLocal(app.R.ModelDir())
 	args := os.Args[1:]
 	if len(args) == 0 {
 		if err := tui.Run(app.R, app.Info, version); err != nil {
@@ -66,6 +73,17 @@ func main() {
 	case "info":
 		i := app.Info
 		fmt.Printf("CPU: %s (%d threads)\nRAM: %.1f GB\nDisco livre: %.1f GB\nSistema: %s/%s\nPasta: %s\n", i.CPU, i.Threads, i.RAMGB, i.FreeGB, i.OS, i.Arch, home)
+	case "converter", "convert":
+		if len(args) < 2 {
+			fail(fmt.Errorf("falta o modelo: open-llms converter usuario/modelo [q4_0|q8_0|f16]"))
+		}
+		q := "q4_0"
+		if len(args) > 2 {
+			q = strings.ToLower(args[2])
+		}
+		if err := runConvert(app.R.Home, app.R.ModelDir(), args[1], q); err != nil {
+			fail(err)
+		}
 	case "atualizar", "update":
 		if _, err := update.Parse(version); err != nil {
 			fail(fmt.Errorf("esta copia foi compilada a mao (%s); baixe pelo instalador do README", version))
@@ -130,4 +148,55 @@ func main() {
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "open-llms: "+strings.TrimSpace(err.Error()))
 	os.Exit(1)
+}
+
+// runConvert baixa (se for um repositorio) e converte um modelo do Hugging Face.
+func runConvert(home, modelDir, src, q string) error {
+	dir, name, cleanup := src, filepath.Base(filepath.Clean(src)), false
+	if st, err := os.Stat(src); err != nil || !st.IsDir() {
+		if strings.Count(src, "/") != 1 {
+			return fmt.Errorf("use usuario/modelo (como Qwen/Qwen2.5-1.5B-Instruct) ou uma pasta")
+		}
+		src = strings.TrimPrefix(strings.TrimPrefix(src, "https://huggingface.co/"), "hf.co/")
+		fmt.Println("Conferindo " + src + " no Hugging Face...")
+		files, err := convert.HubFiles(src)
+		if err != nil {
+			return err
+		}
+		var total int64
+		for _, f := range files {
+			total += f.Size
+		}
+		fmt.Printf("Baixando %d arquivos (%.1f GB)...\n", len(files), float64(total)/(1<<30))
+		dir = filepath.Join(home, "hf", strings.ReplaceAll(src, "/", "__"))
+		name = src[strings.Index(src, "/")+1:]
+		err = convert.Download(src, files, dir, func(n string) func(int64, int64) {
+			fmt.Println()
+			return ui.ProgressBar(n)
+		})
+		fmt.Println()
+		if err != nil {
+			return err
+		}
+		cleanup = true
+	}
+	id := strings.ToLower(name) + "-" + q
+	out := filepath.Join(modelDir, catalog.LocalDir, id+".gguf")
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return err
+	}
+	fmt.Println("Convertendo para " + strings.ToUpper(q) + "...")
+	err := convert.Convert(convert.Options{Dir: dir, Out: out, Type: q, Name: name,
+		Progress: func(d, t int) { fmt.Printf("\n  %d de %d tensores", d, t) }})
+	fmt.Println()
+	if err != nil {
+		return err
+	}
+	if cleanup {
+		os.RemoveAll(dir) // os originais ocupam muito espaco
+	}
+	st, _ := os.Stat(out)
+	fmt.Printf("Pronto: %s (%.1f GB).\nAbra o open-llms e escolha em Ctrl+P > %s, ou rode: open-llms run %s\n",
+		filepath.Base(out), float64(st.Size())/(1<<30), catalog.LocalFamily, id)
+	return nil
 }

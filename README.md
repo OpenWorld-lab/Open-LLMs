@@ -7,10 +7,11 @@
 
 <p align="center"><img src="docs/img/1-inicio.png" width="820" alt="Tela inicial do Open-LLMs"></p>
 
-O Open-LLMs baixa modelos de IA e roda no seu computador. Três pontos fazem a diferença:
+O Open-LLMs baixa modelos de IA e roda no seu computador. Quatro pontos fazem a diferença:
 
 - **Feito para CPU.** Ele vê quanta RAM o seu PC tem e mostra, para cada IA, se ela cabe ou não.
 - **Motor próprio.** Escrito do zero em Go e assembly, sem copiar o llama.cpp. Roda 12 das 13 IAs da lista: todos os Gemma 4 (12B, E4B e E2B), Qwen3, Llama e Phi-4. Só o Gemma 4 12B Q3 ainda usa o [llama.cpp](https://github.com/ggml-org/llama.cpp), até o nosso motor ler a compressão Q3_K.
+- **Conversor próprio.** Pega um modelo original do Hugging Face e converte para o Open-LLMs, sem ferramenta de fora. Assim dá para usar IAs que não estão na lista.
 - **Sempre atualizado.** Você instala uma vez. Cada mudança no código vira uma versão nova, e o app se atualiza sozinho ao abrir.
 
 ## A interface
@@ -56,6 +57,8 @@ O Open-LLMs lembra a última IA usada. Enquanto uma IA está carregada pelo llam
 | `open-llms serve <id>` | Interface web e API em `http://localhost:8080` |
 | `open-llms motor qwen3-4b` | Chat no motor próprio (experimental) |
 | `open-llms info` | Mostra CPU, RAM e disco detectados |
+| `open-llms converter <usuario/modelo>` | Baixa um modelo do Hugging Face e converte (veja abaixo) |
+| `open-llms atualizar` | Instala a última versão do Open-LLMs na hora |
 
 Tudo fica em `~/.open-llms`. Para usar outra pasta, defina a variável `OPEN_LLMS_HOME`.
 
@@ -70,6 +73,22 @@ Tudo fica em `~/.open-llms`. Para usar outra pasta, defina a variável `OPEN_LLM
 
 Cada família também tem o próprio repositório, com um script de uma linha para quem quer só aquela IA.
 
+## Converter outras IAs
+
+Quer uma IA que não está na lista? O conversor do Open-LLMs pega o modelo original do Hugging Face (os arquivos `.safetensors`) e transforma no formato que o app lê:
+
+```bash
+open-llms converter Qwen/Qwen2.5-1.5B-Instruct
+```
+
+Ele confere se a arquitetura é suportada antes de baixar, baixa, converte e apaga os originais. A IA aparece no seletor (Ctrl+P) no grupo **Suas IAs** e roda tanto no llama.cpp quanto no motor próprio.
+
+- **Compressão:** `q4_0` (padrão, mais leve e rápida), `q8_0` (mais fiel) ou `f16`. Exemplo: `open-llms converter Qwen/Qwen3-1.7B q8_0`.
+- **Arquiteturas:** Qwen3, Qwen2 e Qwen2.5 (incluindo os DeepSeek-R1 Distill feitos sobre o Qwen) e Llama 3.x.
+- **Pasta local:** também aceita uma pasta com `config.json`, `tokenizer.json` e os `.safetensors`. Serve para modelos que pedem login no Hugging Face: baixe pelo navegador e converta a pasta.
+
+O resultado sai igual, byte por byte, ao das ferramentas do llama.cpp. Foi conferido em Qwen3 0.6B, Llama 3.2 1B e DeepSeek-R1 Distill 1.5B, nas compressões Q8_0 e Q4_0.
+
 ## O motor próprio
 
 Roda estas IAs, só na CPU:
@@ -80,6 +99,7 @@ Roda estas IAs, só na CPU:
 | Qwen3 (todas) | GQA, normalização de Q e K | Q4_K, Q6_K, Q8_0 |
 | Llama 3.1 e 3.2 (todas) | GQA, RoPE do Llama 3 | Q4_K, Q6_K |
 | Phi-4 mini (as duas) | QKV juntos, RoPE parcial e longo | Q4_K, Q5_K, Q6_K |
+| Qwen2 e Qwen2.5, DeepSeek-R1 Distill (convertidas) | GQA, bias em Q, K e V | Q4_0, Q8_0, F16 |
 
 Velocidade de geração num i5-13420H com 16 GB:
 
@@ -96,7 +116,7 @@ Com amostragem gulosa, as respostas saem iguais às do llama.cpp, token por toke
 
 O que já está pronto:
 
-- leitor de GGUF;
+- leitor e gravador de GGUF, e o conversor do Hugging Face;
 - tokenizadores do Gemma 4 e BPE por bytes (Llama 3, Qwen3 e Phi-4);
 - atenção deslizante e global, GQA, RoPE normal, NEOX, parcial e longo;
 - kernels AVX2 em assembly para Q4_0, Q8_0, Q4_K, Q5_K, Q6_K e F16;
@@ -107,7 +127,8 @@ O que falta:
 - ler o prompt em lote (é por isso que a leitura ainda é lenta);
 - MTP (adivinhar vários tokens de uma vez);
 - kernels NEON para ARM;
-- a compressão Q3_K.
+- a compressão Q3_K;
+- no conversor: Mistral e Gemma (usam outro tokenizador) e as compressões K (Q4_K_M e outras).
 
 Por que a geração não passa muito disso: na CPU, a cada token o PC lê o modelo inteiro da RAM, então a velocidade da memória é o teto. Para passar dele, é preciso ler menos bytes por token, e esse é o próximo passo.
 

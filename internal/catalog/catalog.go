@@ -13,6 +13,7 @@ type Model struct {
 	Strong   string  // ponto forte, uma frase
 	OwnMotor bool    // roda tambem no motor proprio do Open-LLMs
 	Home     string  // repositorio Open-* da familia
+	Local    bool    // convertida pelo usuario (nao baixa de lugar nenhum)
 }
 
 // MinRAM e a RAM total recomendada para rodar com folga (modelo + sistema + contexto).

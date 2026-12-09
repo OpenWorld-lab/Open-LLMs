@@ -475,7 +475,7 @@ func (m *Model) modelsModal() string {
 		mo := catalog.Models[idx[m.ovCur]]
 		body = append(body,
 			lipgloss.NewStyle().Foreground(cText2).Width(iw).Render(mo.Strong),
-			sDim.Render(cut(fmt.Sprintf("Baixa %s · pede %d GB de RAM · huggingface.co/%s", gb(mo.SizeGB), mo.MinRAM(), mo.Repo), iw)))
+			sDim.Render(cut(detailLine(mo), iw)))
 	}
 	legend := lipgloss.NewStyle().Foreground(cSuccess).Render("●") + sDim.Render(" cabe ") +
 		lipgloss.NewStyle().Foreground(cWarning).Render("●") + sDim.Render(" apertado ") +
@@ -552,4 +552,12 @@ func (m *Model) updText() string {
 		return sErr.Render("● não consegui instalar " + m.updV + " (use open-llms atualizar)")
 	}
 	return ""
+}
+
+// detailLine e a linha de baixo do seletor: tamanho, RAM e de onde vem.
+func detailLine(mo catalog.Model) string {
+	if mo.Local {
+		return fmt.Sprintf("Ocupa %s · pede %d GB de RAM · arquivo em models/%s", gb(mo.SizeGB), mo.MinRAM(), mo.File)
+	}
+	return fmt.Sprintf("Baixa %s · pede %d GB de RAM · huggingface.co/%s", gb(mo.SizeGB), mo.MinRAM(), mo.Repo)
 }

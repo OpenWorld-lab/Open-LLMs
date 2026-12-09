@@ -21,7 +21,7 @@ func Open(g *gguf.File, ctx, threads int) (LM, error) {
 	switch a := g.String("general.architecture"); a {
 	case "gemma4":
 		return Load(g, ctx, threads)
-	case "llama", "qwen3", "phi3":
+	case "llama", "qwen2", "qwen3", "phi3":
 		return LoadDecoder(g, ctx, threads)
 	default:
 		return nil, fmt.Errorf("arquitetura %q ainda nao suportada pelo motor", a)
@@ -31,6 +31,7 @@ func Open(g *gguf.File, ctx, threads int) (LM, error) {
 type dlayer struct {
 	attnNorm, ffnNorm []float32
 	qNorm, kNorm      []float32
+	bq, bk, bv        []float32 // bias de Q, K e V (Qwen2)
 	wq, wk, wv, wqkv  *gguf.Tensor
 	wo                *gguf.Tensor
 	wgate, wup, wdown *gguf.Tensor
@@ -123,11 +124,12 @@ func LoadDecoder(g *gguf.File, ctx, threads int) (*Decoder, error) {
 		if (L.wqkv == nil && (L.wq == nil || L.wk == nil || L.wv == nil)) || L.wo == nil || L.wup == nil || L.wdown == nil {
 			return nil, fmt.Errorf("camada %d incompleta no arquivo", i)
 		}
-		for _, b := range []string{"attn_q.bias", "attn_k.bias", "attn_v.bias", "attn_qkv.bias"} {
-			if g.Tensors[p+b] != nil {
-				return nil, fmt.Errorf("modelos com bias na atencao ainda nao suportados")
-			}
+		if g.Tensors[p+"attn_qkv.bias"] != nil {
+			return nil, fmt.Errorf("modelos com bias no QKV junto ainda nao suportados")
 		}
+		L.bq = f32Tensor(g, p+"attn_q.bias")
+		L.bk = f32Tensor(g, p+"attn_k.bias")
+		L.bv = f32Tensor(g, p+"attn_v.bias")
 		L.kc = make([]float32, m.ctx*kvDim)
 		L.vc = make([]float32, m.ctx*kvDim)
 	}
@@ -216,6 +218,9 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 			m.Pool.Matvec(L.wk, m.h, m.xq, k)
 			m.Pool.Matvec(L.wv, m.h, m.xq, v)
 		}
+		addBias(q, L.bq)
+		addBias(k, L.bk)
+		addBias(v, L.bv)
 		for hh := 0; hh < m.nHead; hh++ {
 			qh := q[hh*hd : (hh+1)*hd]
 			if L.qNorm != nil {
@@ -303,4 +308,10 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 	rmsnorm(m.h, x, m.outNorm, m.eps)
 	m.Pool.Matvec(m.output, m.h, m.xq, m.logits)
 	return m.logits, nil
+}
+
+func addBias(x, b []float32) {
+	for i := range b {
+		x[i] += b[i]
+	}
 }

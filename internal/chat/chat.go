@@ -80,6 +80,19 @@ var formats = map[string]format{
 			}
 			return p
 		}},
+	"qwen2": {endTurn: "<|im_end|>", stops: []string{"<|endoftext|>"}, temp: 0.7, topK: 20, topP: 0.8, afterEnd: "\n",
+		user: func(msg string, first, thinking bool) string {
+			p := ""
+			if first { // instrucao padrao do modelo de conversa oficial do Qwen2.5
+				p = "<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n"
+			}
+			return p + "<|im_start|>user\n" + msg + "<|im_end|>\n<|im_start|>assistant\n"
+		}},
+	// DeepSeek-R1 Distill (Qwen2 por dentro): sempre pensa antes de responder
+	"deepseek-r1": {endTurn: "<｜end▁of▁sentence｜>", temp: 0.6, topK: 40, topP: 0.95,
+		user: func(msg string, first, thinking bool) string {
+			return "<｜User｜>" + msg + "<｜Assistant｜>"
+		}},
 	"phi3": {endTurn: "<|end|>", stops: []string{"<|endoftext|>"}, temp: 0.7, topK: 40, topP: 0.9,
 		user: func(msg string, first, thinking bool) string {
 			return "<|user|>" + msg + "<|end|><|assistant|>"
@@ -99,6 +112,9 @@ func Open(path string, ctx, threads int) (*Session, error) {
 	arch := g.String("general.architecture")
 	if arch == "gemma4" && g.Int("gemma4.embedding_length_per_layer_input", 0) > 0 {
 		arch = "gemma4e"
+	}
+	if g.String("tokenizer.ggml.pre") == "deepseek-r1-qwen" {
+		arch = "deepseek-r1"
 	}
 	f, ok := formats[arch]
 	if !ok {
