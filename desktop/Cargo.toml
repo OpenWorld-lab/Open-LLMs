@@ -27,3 +27,7 @@ opt-level = 2
 
 [target.'cfg(not(windows))'.dependencies]
 egui-phosphor = "0.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# so para a foto dos testes nao roubar o foco no Mac (mesma versao que o eframe usa)
+winit = { version = "0.30", default-features = false }
