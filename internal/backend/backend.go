@@ -31,7 +31,13 @@ type Msg struct {
 type Stats struct {
 	TokS   float64
 	Tokens int
-	Ctx    int // tokens que a conversa ocupa agora
+	Ctx    int  // tokens que a conversa ocupa agora
+	Cut    bool // parou no limite de tokens (max_tokens), nao sozinha
+}
+
+// Limiter e quem sabe parar a resposta num numero de tokens (0 = sem limite).
+type Limiter interface {
+	SetMaxTokens(n int)
 }
 
 // Delta recebe cada pedaco da resposta; thinking=true para o raciocinio.
@@ -49,6 +55,7 @@ type Backend interface {
 // ---------- llama.cpp ----------
 
 type Llama struct {
+	maxTok int
 	cmd    *exec.Cmd
 	port   int
 	ctxMax int
@@ -118,7 +125,11 @@ func (l *Llama) Close() {
 
 func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 	hist = Trim(hist, l.ctxMax)
-	body, _ := json.Marshal(map[string]any{"messages": hist, "stream": true})
+	req0 := map[string]any{"messages": hist, "stream": true}
+	if l.maxTok > 0 {
+		req0["max_tokens"] = l.maxTok
+	}
+	body, _ := json.Marshal(req0)
 	req, err := http.NewRequestWithContext(ctx, "POST", l.URL()+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return Stats{}, err
@@ -176,6 +187,9 @@ func (l *Llama) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 		for _, c := range ch.Choices {
 			if c.Finish == "stop" {
 				stopped = true
+			}
+			if c.Finish == "length" && l.maxTok > 0 {
+				st.Cut = true
 			}
 			if c.Delta.Reasoning == "" && c.Delta.Content == "" {
 				continue
@@ -295,7 +309,7 @@ func (m *Motor) Send(ctx context.Context, hist []Msg, d Delta) (Stats, error) {
 		g.finish()
 	}
 	m.seen = len(hist) + 1
-	return Stats{TokS: st.GenTokS, Tokens: st.Tokens, Ctx: m.s.Pos()}, err
+	return Stats{TokS: st.GenTokS, Tokens: st.Tokens, Ctx: m.s.Pos(), Cut: st.Cut}, err
 }
 
 // replay poe no cache as trocas mais recentes de prev que cabem em budget tokens.
@@ -429,3 +443,9 @@ type Learner interface {
 	Example(user, assistant string, max int) (model.Example, bool)
 	SetLora(l *model.Lora) error
 }
+
+// SetMaxTokens limita a proxima resposta do llama.cpp (0 = sem limite).
+func (l *Llama) SetMaxTokens(n int) { l.maxTok = n }
+
+// SetMaxTokens limita a proxima resposta do motor (0 = sem limite).
+func (m *Motor) SetMaxTokens(n int) { m.s.MaxTokens = n }

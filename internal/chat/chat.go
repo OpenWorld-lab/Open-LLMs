@@ -23,6 +23,7 @@ import (
 type Stats struct {
 	PromptTokS, GenTokS float64
 	Tokens              int
+	Cut                 bool // parou no MaxTokens, nao sozinha
 }
 
 // Session guarda o modelo carregado e a memoria da conversa.
@@ -36,6 +37,8 @@ type Session struct {
 	stop     map[int32]bool
 	first    bool
 	Thinking bool
+	// MaxTokens, se maior que zero, e o maximo de tokens de uma resposta.
+	MaxTokens int
 	// Trace, quando ligado, recebe o que a IA fez por dentro a cada palavra
 	// que gera (so as IAs do motor proprio que deixam ver).
 	Trace func(Step)
@@ -408,6 +411,10 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 			continue
 		}
 		if s.stop[id] || ctx.Err() != nil {
+			break
+		}
+		if s.MaxTokens > 0 && st.Tokens >= s.MaxTokens {
+			st.Cut = true // o token sorteado nao entra: o cache fica certinho
 			break
 		}
 		st.Tokens++

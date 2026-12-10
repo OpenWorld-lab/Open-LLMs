@@ -195,9 +195,13 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 // ---------- /v1/chat/completions ----------
 
 type chatReq struct {
-	Model    string `json:"model"`
-	Stream   bool   `json:"stream"`
-	Messages []struct {
+	Model  string `json:"model"`
+	Stream bool   `json:"stream"`
+	// limite de palavras (tokens) da resposta; o max_completion_tokens e o
+	// nome novo do mesmo campo
+	MaxTokens     int `json:"max_tokens"`
+	MaxCompletion int `json:"max_completion_tokens"`
+	Messages      []struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
 	} `json:"messages"`
@@ -361,19 +365,45 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		})
 		defer t.SetTrace(nil)
 	}
+	limit := req.MaxTokens
+	if req.MaxCompletion > 0 {
+		limit = req.MaxCompletion
+	}
+	lim, exact := be.(backend.Limiter)
+	if exact {
+		lim.SetMaxTokens(limit) // o motor conta os tokens de verdade
+		defer lim.SetMaxTokens(0)
+	}
+	gctx, stopGen := context.WithCancel(r.Context())
+	defer stopGen()
 	var answer strings.Builder
-	st, err := be.Send(r.Context(), hist, func(t string, thinking bool) {
+	n, cut := 0, false
+	st, err := be.Send(gctx, hist, func(t string, thinking bool) {
+		if cut {
+			return
+		}
 		if !thinking {
 			answer.WriteString(t)
 		}
 		out.delta(t, thinking)
+		if n++; !exact && limit > 0 && n >= limit {
+			cut = true
+			stopGen() // chegou no max_tokens: para de escrever
+		}
 	})
+	if exact && st.Cut && err == nil {
+		out.finish = "length"
+	}
+	if cut && r.Context().Err() == nil {
+		err = nil
+		out.finish = "length"
+	}
 	s.mu.Lock()
 	s.status = ""
-	if err == nil {
+	if err == nil && !cut {
 		s.cached = append(append([]backend.Msg(nil), hist...), backend.Msg{Role: "assistant", Content: answer.String()})
 	} else {
-		s.cached = nil
+		s.cached = nil // erro ou resposta cortada: a proxima comeca do zero
 	}
 	s.mu.Unlock()
 	if err != nil && r.Context().Err() == nil {
@@ -396,6 +426,10 @@ func (s *Server) remember(be backend.Backend, msg string) {
 	s.mu.Lock()
 	s.status, s.cached = "Anotando na memória", nil
 	s.mu.Unlock()
+	if lim, ok := be.(backend.Limiter); ok {
+		lim.SetMaxTokens(150) // uns fatos curtos cabem nisso
+		defer lim.SetMaxTokens(0)
+	}
 	be.Reset() // a conversa do cache nao serve para este pedido
 	var out strings.Builder
 	_, err := be.Send(ctx, []backend.Msg{{Role: "user", Content: memory.ExtractPrompt(msg, known)}}, func(t string, thinking bool) {
@@ -600,10 +634,11 @@ type out struct {
 	think  strings.Builder
 	text   strings.Builder
 	head   bool
+	finish string // por que parou: stop, ou length no max_tokens
 }
 
 func newOut(w http.ResponseWriter, stream bool, model string) *out {
-	return &out{w: w, stream: stream, model: model, id: fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()), start: time.Now()}
+	return &out{w: w, stream: stream, model: model, id: fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()), start: time.Now(), finish: "stop"}
 }
 
 func (o *out) chunk(delta map[string]any, finish any, extra map[string]any) {
@@ -651,7 +686,7 @@ func (o *out) done(st backend.Stats) {
 	usage := map[string]any{"completion_tokens": st.Tokens, "total_tokens": st.Ctx}
 	extra := map[string]any{"usage": usage, "open_llms": map[string]any{"tok_s": st.TokS, "contexto": st.Ctx, "segundos": time.Since(o.start).Seconds()}}
 	if o.stream {
-		o.chunk(map[string]any{}, "stop", extra)
+		o.chunk(map[string]any{}, o.finish, extra)
 		fmt.Fprint(o.w, "data: [DONE]\n\n")
 		return
 	}
@@ -660,7 +695,7 @@ func (o *out) done(st backend.Stats) {
 		msg["reasoning_content"] = o.think.String()
 	}
 	res := map[string]any{"id": o.id, "object": "chat.completion", "created": o.start.Unix(), "model": o.model,
-		"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": "stop"}}}
+		"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": o.finish}}}
 	for k, v := range extra {
 		res[k] = v
 	}

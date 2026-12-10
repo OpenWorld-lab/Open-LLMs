@@ -31,6 +31,12 @@ func (f *fake) Send(ctx context.Context, h []backend.Msg, d backend.Delta) (back
 	d("hmm", true)
 	d("Olá", false)
 	d(", tudo bem?", false)
+	if strings.Contains(h[len(h)-1].Content, "sem fim") { // uma IA que nao para de escrever
+		for ctx.Err() == nil {
+			d(" bla", false)
+		}
+		return backend.Stats{}, ctx.Err()
+	}
 	if strings.Contains(h[len(h)-1].Content, "devagar") {
 		<-ctx.Done()
 		return backend.Stats{}, ctx.Err()
@@ -268,5 +274,37 @@ func TestDesistir(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("travou depois de desistir")
+	}
+}
+
+// TestMaxTokens: uma IA que nao para sozinha tem que parar no max_tokens,
+// com finish_reason length, e o motor fica livre para a proxima. O pensamento
+// tambem conta no limite, como na API da OpenAI.
+func TestMaxTokens(t *testing.T) {
+	tt := newTester(t)
+	for _, campo := range []string{"max_tokens", "max_completion_tokens"} {
+		code, body := tt.post(t, `{"model":"qwen3-4b","`+campo+`":5,"messages":[{"role":"user","content":"sem fim"}]}`)
+		var res struct {
+			Choices []struct {
+				Message      struct{ Content string } `json:"message"`
+				FinishReason string                   `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if code != 200 || json.Unmarshal([]byte(body), &res) != nil || len(res.Choices) != 1 {
+			t.Fatalf("%s: %d %s", campo, code, body)
+		}
+		if c := res.Choices[0]; c.FinishReason != "length" || c.Message.Content != "Olá, tudo bem? bla bla" {
+			t.Fatalf("%s: %+v", campo, c)
+		}
+	}
+	_, body := tt.post(t, `{"model":"qwen3-4b","stream":true,"max_tokens":4,"messages":[{"role":"user","content":"sem fim"}]}`)
+	if _, _, text, _, errMsg, done := sse(body); text != "Olá, tudo bem? bla" || !done || errMsg != "" {
+		t.Fatalf("streaming: %q %v %q", text, done, errMsg)
+	}
+	if !strings.Contains(body, `"finish_reason":"length"`) {
+		t.Fatalf("sem length no streaming: %s", body)
+	}
+	if _, body := tt.post(t, `{"model":"qwen3-4b","messages":[{"role":"user","content":"oi"}]}`); !strings.Contains(body, `"finish_reason":"stop"`) {
+		t.Fatalf("depois do corte: %s", body)
 	}
 }
