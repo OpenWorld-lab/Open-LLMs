@@ -182,11 +182,11 @@ No terminal:
 open-llms converter Qwen/Qwen2.5-1.5B-Instruct
 ```
 
-Ele confere se a arquitetura é suportada antes de baixar, baixa, converte e apaga os originais. A IA aparece no seletor (Ctrl+P) no grupo **Suas IAs** e roda tanto no llama.cpp quanto no motor próprio.
+Ele confere se a arquitetura é suportada antes de baixar, baixa, converte e apaga os originais. A IA aparece no seletor (Ctrl+P) no grupo **Suas IAs**. Roda no llama.cpp e, quando a arquitetura e o tokenizador são dos que ele conhece, também no motor próprio.
 
-- **Compressão:** `q4_0` (padrão, mais leve e rápida), `q8_0` (mais fiel) ou `f16`. Exemplo: `open-llms converter Qwen/Qwen3-1.7B q8_0`.
-- **Arquiteturas:** Qwen3, Qwen2 e Qwen2.5 (incluindo os DeepSeek-R1 Distill feitos sobre o Qwen), Llama 3.x e Nemotron-H da NVIDIA (como o `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`).
-- **Pasta local:** também aceita uma pasta com `config.json`, `tokenizer.json` e os `.safetensors`. Serve para modelos que pedem login no Hugging Face: baixe pelo navegador e converta a pasta.
+- **Compressão:** `q4_0` (padrão, mais leve e rápida), `q4_k` (quase o mesmo tamanho e mais fiel), `q8_0` (mais fiel ainda) ou `f16`. No `q4_k`, a tabela de palavras e as peças cujo tamanho não fecha em 256 ficam em Q8_0. Exemplo: `open-llms converter Qwen/Qwen3-1.7B q8_0`.
+- **Arquiteturas:** Qwen3, Qwen2 e Qwen2.5 (incluindo os DeepSeek-R1 Distill feitos sobre o Qwen), Llama (3.x, SmolLM e os de tokenizador SentencePiece, como o Llama 2), Mistral (os antigos, de SentencePiece, e os novos, de tokenizador tekken), Gemma 2 e Gemma 3 (só o texto: a parte de imagem do Gemma 3 4B em diante fica de fora) e Nemotron-H da NVIDIA (como o `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`). Mistral antigo e Gemma 2 e 3 rodam pelo llama.cpp.
+- **Pasta local:** também aceita uma pasta com `config.json`, `tokenizer.json` (ou `tokenizer.model`) e os `.safetensors`. Serve para modelos que pedem login no Hugging Face: baixe pelo navegador e converta a pasta.
 
 ### IAs da Comunidade
 
@@ -206,7 +206,7 @@ Converte, sobe para `Openworld-lab/<modelo>-GGUF` (com a licença e os créditos
 
 </details>
 
-O resultado sai igual, byte por byte, ao das ferramentas do llama.cpp. Foi conferido em Qwen3 0.6B, Llama 3.2 1B e DeepSeek-R1 Distill 1.5B, nas compressões Q8_0 e Q4_0. No Nemotron 3 Nano 4B, as 263 peças saem com os mesmos nomes e formas do arquivo oficial da NVIDIA, e o llama.cpp e o motor próprio respondem igual com o arquivo convertido.
+O resultado sai igual, byte por byte, ao das ferramentas do llama.cpp. Foi conferido em Qwen3 0.6B, Llama 3.2 1B e DeepSeek-R1 Distill 1.5B, nas compressões Q8_0 e Q4_0. No Nemotron 3 Nano 4B, as 263 peças saem com os mesmos nomes e formas do arquivo oficial da NVIDIA, e o llama.cpp e o motor próprio respondem igual com o arquivo convertido. Nos tokenizadores novos (Gemma 3 270M, TinyMistral 248M e SmolLM2 135M), o llama.cpp corta o texto em tokens igual ao tokenizador original, com acentos, números e espaços repetidos.
 
 ## O motor próprio
 
@@ -253,7 +253,7 @@ O que falta:
 - kernels NEON para ARM;
 - a compressão Q3_K;
 - os Nemotron-H com especialistas (como o Nemotron 3 Nano 30B-A3B);
-- no conversor: Mistral e Gemma (usam outro tokenizador) e as compressões K (Q4_K_M e outras).
+- no conversor: as compressões Q5_K e Q6_K, e a parte de imagem do Gemma 3.
 
 Por que a geração não passa muito disso: na CPU, a cada token o PC lê o modelo inteiro da RAM, então a velocidade da memória é o teto. Para passar dele, é preciso ler menos bytes por token, e esse é o próximo passo.
 

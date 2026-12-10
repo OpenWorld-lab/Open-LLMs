@@ -22,7 +22,7 @@ import (
 type Options struct {
 	Dir  string // pasta com config.json, *.safetensors e tokenizer.json
 	Out  string // arquivo .gguf de saida
-	Type string // "q8_0" (padrao), "q4_0" ou "f16"
+	Type string // "q8_0" (padrao), "q4_k", "q4_0" ou "f16"
 	Name string // nome do modelo (opcional)
 	// Progress recebe (tensores prontos, total).
 	Progress func(done, total int)
@@ -54,6 +54,12 @@ var archs = map[string]string{
 	"Qwen3ForCausalLM": "qwen3",
 	"Qwen2ForCausalLM": "qwen2",
 	"LlamaForCausalLM": "llama",
+	// Mistral usa a mesma arquitetura do Llama no GGUF
+	"MistralForCausalLM": "llama",
+	// Gemma 2 e Gemma 3 (so o texto; a parte de imagem do Gemma 3 4B+ fica de fora)
+	"Gemma2ForCausalLM":              "gemma2",
+	"Gemma3ForCausalLM":              "gemma3",
+	"Gemma3ForConditionalGeneration": "gemma3",
 	// Nemotron-H da NVIDIA (Nemotron 3 Nano e familia): camadas Mamba2 + atencao + MLP
 	"NemotronHForCausalLM": "nemotron_h",
 }
@@ -76,6 +82,12 @@ func readConfig(dir string) (*hfConfig, error) {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("config.json: %w", err)
+	}
+	// modelos com imagem (Gemma 3 4B+) guardam o texto em text_config
+	if tc, ok := m["text_config"].(map[string]any); ok {
+		for k, v := range tc {
+			m[k] = v
+		}
 	}
 	num := func(k string, def float64) float64 {
 		if v, ok := m[k].(float64); ok {
@@ -107,6 +119,12 @@ func readConfig(dir string) (*hfConfig, error) {
 	c.ModelType, _ = m["model_type"].(string)
 	c.Tied, _ = m["tie_word_embeddings"].(bool)
 	c.KVHeads = int(num("num_key_value_heads", float64(c.Heads)))
+	if strings.HasPrefix(c.ModelType, "gemma") {
+		c.Tied = true // o Gemma sempre usa a tabela de palavras na saida
+		if _, ok := m["rope_theta"]; !ok && strings.HasPrefix(c.ModelType, "gemma3") {
+			c.RopeTheta = 1e6
+		}
+	}
 	if a, ok := m["architectures"].([]any); ok && len(a) > 0 {
 		c.ArchString, _ = a[0].(string)
 	}
@@ -142,6 +160,33 @@ func readConfig(dir string) (*hfConfig, error) {
 
 var layerRe = regexp.MustCompile(`^(?:model|backbone)\.layers\.(\d+)\.(.+)$`)
 
+// gemmaNames: no Gemma 2 e 3 cada camada tem normas antes e depois da
+// atencao e da rede (a post_attention_layernorm nao e a do Llama).
+var gemmaNames = map[string]string{
+	"post_attention_layernorm.weight":   "post_attention_norm.weight",
+	"pre_feedforward_layernorm.weight":  "ffn_norm.weight",
+	"post_feedforward_layernorm.weight": "post_ffw_norm.weight",
+}
+
+// textName tira o prefixo dos modelos com imagem e diz se o tensor e de
+// imagem (fica de fora).
+func textName(n string) (string, bool) {
+	for _, p := range []string{"vision_tower.", "multi_modal_projector.", "model.vision_tower.", "model.multi_modal_projector."} {
+		if strings.HasPrefix(n, p) {
+			return "", false
+		}
+	}
+	switch {
+	case strings.HasPrefix(n, "language_model.model."):
+		return "model." + strings.TrimPrefix(n, "language_model.model."), true
+	case strings.HasPrefix(n, "model.language_model."):
+		return "model." + strings.TrimPrefix(n, "model.language_model."), true
+	case strings.HasPrefix(n, "language_model."):
+		return strings.TrimPrefix(n, "language_model."), true
+	}
+	return n, true
+}
+
 var layerNames = map[string]string{
 	"input_layernorm.weight":          "attn_norm.weight",
 	"post_attention_layernorm.weight": "ffn_norm.weight",
@@ -176,7 +221,11 @@ var layerNames = map[string]string{
 }
 
 // ggufName traduz o nome do tensor; "" = ignorar.
-func ggufName(name string, tied bool) (string, error) {
+func ggufName(name string, tied bool, arch string) (string, error) {
+	name, ok := textName(name)
+	if !ok {
+		return "", nil
+	}
 	switch name {
 	case "model.embed_tokens.weight", "backbone.embeddings.weight":
 		return "token_embd.weight", nil
@@ -192,6 +241,9 @@ func ggufName(name string, tied bool) (string, error) {
 		return "", nil
 	}
 	if m := layerRe.FindStringSubmatch(name); m != nil {
+		if n, ok := gemmaNames[m[2]]; ok && (arch == "gemma2" || arch == "gemma3") {
+			return "blk." + m[1] + "." + n, nil
+		}
 		if n, ok := layerNames[m[2]]; ok {
 			return "blk." + m[1] + "." + n, nil
 		}
@@ -259,12 +311,14 @@ func Convert(o Options) error {
 		qt, fileType = gguf.TypeQ8_0, 7
 	case "q4_0":
 		qt, fileType = gguf.TypeQ4_0, 2
+	case "q4_k", "q4_k_m":
+		qt, fileType = gguf.TypeQ4_K, 15
 	case "f16":
 		qt, fileType = gguf.TypeF16, 1
 	case "f32":
 		qt, fileType = gguf.TypeF32, 0
 	default:
-		return fmt.Errorf("compressao %q desconhecida (use q8_0, q4_0, f16 ou f32)", o.Type)
+		return fmt.Errorf("compressao %q desconhecida (use q8_0, q4_k, q4_0, f16 ou f32)", o.Type)
 	}
 	cfg, err := readConfig(o.Dir)
 	if err != nil {
@@ -305,6 +359,9 @@ func Convert(o Options) error {
 		kv = append(kv, gguf.KV{Key: a + ".rope.dimension_count", Val: uint32(cfg.HeadDim)},
 			gguf.KV{Key: a + ".vocab_size", Val: uint32(cfg.VocabSize)})
 	}
+	if a == "gemma2" || a == "gemma3" {
+		kv = append(kv, gemmaKVs(cfg)...)
+	}
 	if a == "nemotron_h" {
 		hk, err := nemotronKVs(cfg)
 		if err != nil {
@@ -319,7 +376,11 @@ func Convert(o Options) error {
 		f := llama3RopeFactors(cfg)
 		ts = append(ts, gguf.WTensor{Name: "rope_freqs.weight", Dims: []uint64{uint64(len(f))}, Type: gguf.TypeF32,
 			Fill: func(w io.Writer) error { return writeF32(w, f) }})
-	} else if len(cfg.RopeScale) > 0 {
+	} else if rt == "linear" || cfg.RopeScale["type"] == "linear" {
+		f, _ := cfg.RopeScale["factor"].(float64)
+		kv = append(kv, gguf.KV{Key: a + ".rope.scaling.type", Val: "linear"},
+			gguf.KV{Key: a + ".rope.scaling.factor", Val: float32(f)})
+	} else if len(cfg.RopeScale) > 0 && rt != "default" {
 		return fmt.Errorf("rope_scaling %v ainda nao suportado", cfg.RopeScale)
 	}
 
@@ -330,7 +391,7 @@ func Convert(o Options) error {
 	sort.Slice(names, func(i, j int) bool { return tensorOrder(names[i]) < tensorOrder(names[j]) })
 	for _, n := range names {
 		t := st.tensors[n]
-		gn, err := ggufName(n, cfg.Tied)
+		gn, err := ggufName(n, cfg.Tied, a)
 		if err != nil {
 			return err
 		}
@@ -368,12 +429,24 @@ func Convert(o Options) error {
 		if len(dims) == 2 && !keepF32 {
 			typ = qt
 			if gn == "token_embd.weight" || gn == "output.weight" {
-				if qt == gguf.TypeQ4_0 {
+				if qt == gguf.TypeQ4_0 || qt == gguf.TypeQ4_K {
 					typ = gguf.TypeQ8_0 // a tabela de palavras perde muito em 4 bits
 				}
 			}
+			if be, _, _ := typ.BlockInfo(); dims[0]%uint64(be) != 0 && typ == gguf.TypeQ4_K {
+				typ = gguf.TypeQ8_0 // linha que nao fecha 256: fica em Q8_0
+			}
 			if be, _, _ := typ.BlockInfo(); dims[0]%uint64(be) != 0 {
 				typ = gguf.TypeF16
+			}
+		}
+		// Gemma: o arquivo guarda as normas como (peso - 1); o GGUF guarda o peso
+		if (a == "gemma2" || a == "gemma3") && strings.HasSuffix(gn, "norm.weight") {
+			tf = func(x []float32) []float32 {
+				for i := range x {
+					x[i]++
+				}
+				return x
 			}
 		}
 		permute := 0
@@ -414,6 +487,23 @@ func Convert(o Options) error {
 		return err
 	}
 	return os.Rename(tmp, o.Out)
+}
+
+// gemmaKVs: janela da atencao deslizante e os limites suaves do Gemma 2.
+func gemmaKVs(c *hfConfig) []gguf.KV {
+	a := c.Arch
+	var kv []gguf.KV
+	if w := cfgInt(c, "sliding_window", 0); w > 0 {
+		kv = append(kv, gguf.KV{Key: a + ".attention.sliding_window", Val: uint32(w)})
+	}
+	if a == "gemma2" {
+		for _, k := range [][2]string{{"attn_logit_softcapping", ".attn_logit_softcapping"}, {"final_logit_softcapping", ".final_logit_softcapping"}} {
+			if v, ok := c.Raw[k[0]].(float64); ok {
+				kv = append(kv, gguf.KV{Key: a + k[1], Val: float32(v)})
+			}
+		}
+	}
+	return kv
 }
 
 func cfgInt(c *hfConfig, k string, def int) int {
@@ -499,6 +589,8 @@ func writeTensor(w io.Writer, x []float32, typ gguf.GGMLType) error {
 		quantQ8_0(x, out)
 	case gguf.TypeQ4_0:
 		quantQ4_0(x, out)
+	case gguf.TypeQ4_K:
+		quantQ4_K(x, out)
 	}
 	_, err := w.Write(out)
 	return err

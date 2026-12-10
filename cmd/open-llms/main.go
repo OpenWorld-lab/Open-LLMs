@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/OpenWorld-lab/Open-LLMs/convert"
-	"github.com/OpenWorld-lab/Open-LLMs/gguf"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/chat"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/desktop"
@@ -39,7 +38,7 @@ const usage = `Open-LLMs: IAs no seu PC, so com o processador e a RAM.
   open-llms serve <id>      interface web e API em http://localhost:8080
   open-llms motor <id>      chat no motor proprio do Open-LLMs (experimental)
   open-llms info            mostra o que foi detectado neste PC
-  open-llms converter <usuario/modelo> [q4_0|q8_0|f16]
+  open-llms converter <usuario/modelo> [q4_0|q4_k|q8_0|f16]
                             baixa um modelo do Hugging Face e converte para o
                             Open-LLMs (Qwen3, Qwen2.5, DeepSeek-R1 Distill, Llama 3);
                             aceita tambem uma pasta com config.json e .safetensors;
@@ -100,7 +99,7 @@ func main() {
 		fmt.Printf("CPU: %s (%d threads)\nRAM: %.1f GB\nDisco livre: %.1f GB\nSistema: %s/%s\nPasta: %s\n", i.CPU, i.Threads, i.RAMGB, i.FreeGB, i.OS, i.Arch, home)
 	case "converter", "convert":
 		if len(args) < 2 {
-			fail(fmt.Errorf("falta o modelo: open-llms converter usuario/modelo [q4_0|q8_0|f16]"))
+			fail(fmt.Errorf("falta o modelo: open-llms converter usuario/modelo [q4_0|q4_k|q8_0|f16]"))
 		}
 		q, pub, js := "q4_0", false, false
 		for _, a := range args[2:] {
@@ -245,8 +244,8 @@ func (r *convReport) progress(etapa string, done, total int64) {
 
 // runConvert baixa (se for um repositorio) e converte um modelo do Hugging Face.
 func runConvert(home, modelDir, src, q string, pub bool, rep *convReport) error {
-	if q != "q4_0" && q != "q8_0" && q != "f16" {
-		return fmt.Errorf("compressao %q desconhecida: use q4_0, q8_0 ou f16", q)
+	if q != "q4_0" && q != "q4_k" && q != "q8_0" && q != "f16" {
+		return fmt.Errorf("compressao %q desconhecida: use q4_0, q4_k, q8_0 ou f16", q)
 	}
 	if pub { // confere a chave antes de baixar e converter
 		user, err := convert.CheckAccess(convert.Token())
@@ -343,13 +342,10 @@ func runConvert(home, modelDir, src, q string, pub bool, rep *convReport) error 
 
 // publish sobe a IA convertida para a Openworld-lab e coloca ela na lista.
 func publish(out, dir, name, id, q, srcRepo string) error {
-	g, err := gguf.Open(out)
+	st, err := os.Stat(out)
 	if err != nil {
 		return err
 	}
-	arch := g.String("general.architecture")
-	g.Close()
-	st, _ := os.Stat(out)
 	repo := name + "-GGUF"
 	license := ""
 	if srcRepo != "" {
@@ -390,7 +386,7 @@ func publish(out, dir, name, id, q, srcRepo string) error {
 	e := catalog.Entry{
 		ID: id, Label: name + " (" + strings.ToUpper(q) + ")", Repo: convert.HubOrg + "/" + repo,
 		File: filepath.Base(out), SizeGB: math.Round(float64(st.Size())/(1<<30)*10) / 10,
-		Strong: "Convertida pela comunidade a partir de " + cmp.Or(srcRepo, name) + ".", OwnMotor: catalog.MotorArch(arch),
+		Strong: "Convertida pela comunidade a partir de " + cmp.Or(srcRepo, name) + ".", OwnMotor: catalog.MotorFile(out),
 	}
 	if err := catalog.AddToGitHub(e); err != nil {
 		b, _ := json.MarshalIndent(e, "    ", "  ")

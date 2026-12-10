@@ -118,3 +118,149 @@ func toF16(x []float32, out []byte) {
 		binary.LittleEndian.PutUint16(out[2*i:], f32to16(f))
 	}
 }
+
+// quantQ4_K comprime em blocos de 256 numeros: 8 grupos de 32, cada um com
+// escala e minimo de 6 bits, e os numeros em 4 bits (144 bytes por bloco).
+// Mesmas contas do quantize_row_q4_K_ref do llama.cpp.
+func quantQ4_K(x []float32, out []byte) {
+	var L [256]uint8
+	var laux [32]uint8
+	var weights [32]float32
+	var mins, scales [8]float32
+	for b := 0; b < len(x)/256; b++ {
+		xb := x[b*256 : b*256+256]
+		o := out[b*144 : b*144+144]
+		for i := range o {
+			o[i] = 0
+		}
+		var maxScale, maxMin float32
+		for j := 0; j < 8; j++ {
+			xs := xb[32*j : 32*j+32]
+			var sum2 float32
+			for _, v := range xs {
+				sum2 += v * v
+			}
+			av := float32(math.Sqrt(float64(sum2 / 32)))
+			for l, v := range xs {
+				weights[l] = av + float32(math.Abs(float64(v)))
+			}
+			scales[j] = makeQKX2(15, xs, weights[:], L[32*j:32*j+32], &mins[j], laux[:], -1, 0.1, 20)
+			maxScale = max(maxScale, scales[j])
+			maxMin = max(maxMin, mins[j])
+		}
+		var invScale, invMin float32
+		if maxScale > 0 {
+			invScale = 63 / maxScale
+		}
+		if maxMin > 0 {
+			invMin = 63 / maxMin
+		}
+		sc := o[4:16]
+		for j := 0; j < 8; j++ {
+			ls := uint8(min(63, nearestInt(invScale*scales[j])))
+			lm := uint8(min(63, nearestInt(invMin*mins[j])))
+			if j < 4 {
+				sc[j], sc[j+4] = ls, lm
+			} else {
+				sc[j+4] = ls&0xF | (lm&0xF)<<4
+				sc[j-4] |= (ls >> 4) << 6
+				sc[j] |= (lm >> 4) << 6
+			}
+		}
+		d16, m16 := f32to16(maxScale/63), f32to16(maxMin/63)
+		o[0], o[1], o[2], o[3] = byte(d16), byte(d16>>8), byte(m16), byte(m16>>8)
+		d, dm := f16to32(d16), f16to32(m16)
+		for j := 0; j < 8; j++ {
+			s, m := scaleMinK4(j, sc)
+			dd := d * float32(s)
+			if dd == 0 {
+				continue
+			}
+			mm := dm * float32(m)
+			for i := 0; i < 32; i++ {
+				L[32*j+i] = uint8(max(0, min(15, nearestInt((xb[32*j+i]+mm)/dd))))
+			}
+		}
+		q := o[16:]
+		for j := 0; j < 256; j += 64 {
+			for l := 0; l < 32; l++ {
+				q[l] = L[j+l] | L[j+l+32]<<4
+			}
+			q = q[32:]
+		}
+	}
+}
+
+// scaleMinK4 le a escala e o minimo (6 bits cada) do grupo j.
+func scaleMinK4(j int, q []byte) (uint8, uint8) {
+	if j < 4 {
+		return q[j] & 63, q[j+4] & 63
+	}
+	return q[j+4]&0xF | (q[j-4]>>6)<<4, q[j+4]>>4 | (q[j]>>6)<<4
+}
+
+func nearestInt(f float32) int { return int(math.RoundToEven(float64(f))) }
+
+// makeQKX2 acha escala e minimo para n numeros em 0..nmax, testando
+// varias escalas e ficando com a de menor erro (make_qkx2_quants).
+func makeQKX2(nmax int, x, w []float32, L []uint8, theMin *float32, laux []uint8, rmin, rdelta float32, nstep int) float32 {
+	n := len(x)
+	mn, mx := x[0], x[0]
+	sumW, sumX := w[0], w[0]*x[0]
+	for i := 1; i < n; i++ {
+		mn, mx = min(mn, x[i]), max(mx, x[i])
+		sumW += w[i]
+		sumX += w[i] * x[i]
+	}
+	if mn > 0 {
+		mn = 0
+	}
+	if mx == mn {
+		for i := range L[:n] {
+			L[i] = 0
+		}
+		*theMin = -mn
+		return 0
+	}
+	iscale := float32(nmax) / (mx - mn)
+	scale := 1 / iscale
+	var best float32
+	for i := 0; i < n; i++ {
+		l := max(0, min(nmax, nearestInt(iscale*(x[i]-mn))))
+		L[i] = uint8(l)
+		diff := scale*float32(l) + mn - x[i]
+		best += w[i] * diff * diff
+	}
+	for is := 0; is <= nstep; is++ {
+		iscale = (rmin + rdelta*float32(is) + float32(nmax)) / (mx - mn)
+		var sumL, sumL2, sumXL float32
+		for i := 0; i < n; i++ {
+			l := max(0, min(nmax, nearestInt(iscale*(x[i]-mn))))
+			laux[i] = uint8(l)
+			fl := float32(l)
+			sumL += w[i] * fl
+			sumL2 += w[i] * fl * fl
+			sumXL += w[i] * fl * x[i]
+		}
+		D := sumW*sumL2 - sumL*sumL
+		if D > 0 {
+			thisScale := (sumW*sumXL - sumX*sumL) / D
+			thisMin := (sumL2*sumX - sumL*sumXL) / D
+			if thisMin > 0 {
+				thisMin = 0
+				thisScale = sumXL / sumL2
+			}
+			var cur float32
+			for i := 0; i < n; i++ {
+				diff := thisScale*float32(laux[i]) + thisMin - x[i]
+				cur += w[i] * diff * diff
+			}
+			if cur < best {
+				copy(L[:n], laux[:n])
+				best, scale, mn = cur, thisScale, thisMin
+			}
+		}
+	}
+	*theMin = -mn
+	return scale
+}

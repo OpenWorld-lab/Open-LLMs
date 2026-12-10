@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 pub enum Quant {
     #[default]
     Q4,
+    Q4K,
     Q8,
     F16,
 }
@@ -21,6 +22,7 @@ impl Quant {
     fn arg(self) -> &'static str {
         match self {
             Quant::Q4 => "q4_0",
+            Quant::Q4K => "q4_k",
             Quant::Q8 => "q8_0",
             Quant::F16 => "f16",
         }
@@ -266,7 +268,7 @@ impl App {
                         });
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new("Aceita as famílias Qwen 3, Qwen 2.5 (e os DeepSeek R1 Distill feitos nele), Llama e Nemotron-H.")
+                            RichText::new("Aceita as famílias Qwen 3, Qwen 2.5 (e os DeepSeek R1 Distill feitos nele), Llama, Mistral, Gemma 2 e 3, e Nemotron-H.")
                                 .color(p.text3)
                                 .size(12.5),
                         );
@@ -284,6 +286,7 @@ impl App {
                         ui.add_space(8.0);
                         let opts = [
                             (Quant::Q4, "Pequena (Q4_0)", "A melhor para a maioria dos PCs. Recomendada."),
+                            (Quant::Q4K, "Pequena e mais fiel (Q4_K)", "Quase o mesmo tamanho, erra menos que a Q4_0."),
                             (Quant::Q8, "Média (Q8_0)", "Quase igual à original, com o dobro do tamanho."),
                             (Quant::F16, "Original (F16)", "Sem compressão. Bem maior e mais lenta."),
                         ];

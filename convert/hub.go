@@ -18,7 +18,7 @@ func wanted(name string) bool {
 		return false // so a raiz do repositorio
 	}
 	switch name {
-	case "config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "LICENSE", "LICENSE.txt", "LICENSE.md":
+	case "config.json", "generation_config.json", "tokenizer.json", "tokenizer.model", "tokenizer_config.json", "chat_template.jinja", "LICENSE", "LICENSE.txt", "LICENSE.md":
 		return true
 	}
 	return strings.HasSuffix(name, ".safetensors")
