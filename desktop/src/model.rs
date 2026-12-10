@@ -2,33 +2,13 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum ProviderKind {
-    #[default]
-    OpenAiCompatible,
-    AnthropicMessages,
-    /// Plano do ChatGPT (Plus ou Pro), com login em vez de chave.
-    ChatGptPlan,
-}
-
-impl ProviderKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            ProviderKind::OpenAiCompatible => "API de chat (formato OpenAI)",
-            ProviderKind::AnthropicMessages => "API de mensagens (Anthropic)",
-            ProviderKind::ChatGptPlan => "Plano do ChatGPT",
-        }
-    }
-}
-
+/// De onde vem a IA. Hoje so existe o motor do Open-LLMs neste PC.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Provider {
     pub id: String,
     pub name: String,
-    pub kind: ProviderKind,
-    pub base_url: String,
     #[serde(default)]
-    pub api_key: String,
+    pub base_url: String,
     #[serde(default)]
     pub models: Vec<String>,
     #[serde(default = "yes")]
@@ -321,9 +301,6 @@ pub struct State {
     pub plugins_off: Vec<String>,
     /// Baixar e instalar as versoes novas sozinho.
     pub auto_update: bool,
-    /// Ja viu o aviso de que as conversas usam o plano do ChatGPT.
-    #[serde(default)]
-    pub chatgpt_welcome_seen: bool,
 }
 
 fn one() -> f32 {
@@ -334,27 +311,13 @@ fn seven() -> u32 {
 }
 
 pub fn default_providers() -> Vec<Provider> {
-    let p = |id: &str, name: &str, kind, url: &str, enabled| Provider {
-        id: id.into(),
-        name: name.into(),
-        kind,
-        base_url: url.into(),
-        api_key: String::new(),
+    vec![Provider {
+        id: crate::engine::PROVIDER.into(),
+        name: "Open-LLMs (neste PC)".into(),
+        base_url: String::new(),
         models: Vec::new(),
-        enabled,
-    };
-    let mut v = vec![p(
-        crate::engine::PROVIDER,
-        "Open-LLMs (neste PC)",
-        ProviderKind::OpenAiCompatible,
-        "",
-        true,
-    )];
-    // as contas que a pessoa pode conectar ficam desligadas ate ela conectar
-    for s in crate::accounts::SERVICES {
-        v.push(p(s.id, s.name, s.kind, s.base_url, false));
-    }
-    v
+        enabled: true,
+    }]
 }
 
 impl Default for State {
@@ -398,7 +361,6 @@ impl Default for State {
             skills_off: Vec::new(),
             plugins_off: Vec::new(),
             auto_update: true,
-            chatgpt_welcome_seen: false,
         }
     }
 }
@@ -452,21 +414,34 @@ impl State {
         if s.current_workspace >= s.workspaces.len() {
             s.current_workspace = 0;
         }
-        // o motor do Open-LLMs sempre em primeiro
-        if !s.providers.iter().any(|p| p.id == crate::engine::PROVIDER) {
-            s.providers.insert(0, default_providers().remove(0));
-        }
-        // servicos novos de contas aparecem para quem ja usava o app
-        for d in default_providers().into_iter().skip(1) {
-            if !s.providers.iter().any(|p| p.id == d.id) {
-                s.providers.push(d);
+        if s.only_engine() {
+            // os logins guardados das contas de IA que sairam do app
+            for f in [
+                "chatgpt-acesso.json",
+                "chatgpt-pc.json",
+                "huggingface-acesso.json",
+            ] {
+                let _ = std::fs::remove_file(data_dir().join(f));
             }
         }
-        if s.provider(&s.model_provider).is_none() {
-            s.model_provider = crate::engine::PROVIDER.into();
-            s.model.clear();
-        }
         s
+    }
+
+    /// So o motor do Open-LLMs: as contas de IA da internet sairam do app,
+    /// junto com as chaves delas. Diz se havia contas para tirar.
+    fn only_engine(&mut self) -> bool {
+        let had = self.providers.len() != 1 || self.providers[0].id != crate::engine::PROVIDER;
+        if had {
+            self.providers = default_providers();
+        }
+        self.providers[0].enabled = true;
+        let engine_fav = format!("{}/", crate::engine::PROVIDER);
+        self.favourites.retain(|f| f.starts_with(&engine_fav));
+        if self.model_provider != crate::engine::PROVIDER {
+            self.model_provider = crate::engine::PROVIDER.into();
+            self.model.clear();
+        }
+        had
     }
 
     pub fn save(&self) {
@@ -671,5 +646,30 @@ mod tests_estado {
         assert_eq!(s.sessions[0].title, "Minha sessão");
         assert!(!s.providers.is_empty());
         assert_eq!(s.zoom, 1.0);
+    }
+
+    #[test]
+    fn tira_as_contas_de_ia_sem_perder_o_resto() {
+        let t = r#"{"providers":[
+            {"id":"open-llms","name":"Open-LLMs (neste PC)","kind":"OpenAiCompatible","base_url":"","enabled":true},
+            {"id":"openrouter","name":"OpenRouter","kind":"OpenAiCompatible","base_url":"https://openrouter.ai/api/v1","api_key":"sk-or-teste","models":["x"],"enabled":true},
+            {"id":"chatgpt","name":"ChatGPT","kind":"ChatGptPlan","base_url":"https://chatgpt.com/backend-api/codex","enabled":true}],
+          "model_provider":"chatgpt","model":"gpt-5","favourites":["chatgpt/gpt-5","open-llms/qwen3-4b-q4_0"],
+          "sessions":[{"id":3,"title":"Fica","created":"2026-01-01","workspace":"C:/x","messages":[]}],
+          "chatgpt_welcome_seen":true}"#;
+        let mut s: State = serde_json::from_str(t).expect("deveria ler o estado com contas");
+        assert!(s.only_engine());
+        assert_eq!(s.providers.len(), 1);
+        assert_eq!(s.providers[0].id, crate::engine::PROVIDER);
+        assert_eq!(s.model_provider, crate::engine::PROVIDER);
+        assert!(s.model.is_empty());
+        assert_eq!(s.favourites, vec!["open-llms/qwen3-4b-q4_0".to_string()]);
+        assert_eq!(s.sessions[0].title, "Fica");
+        let saved = serde_json::to_string(&s).unwrap();
+        assert!(
+            !saved.contains("sk-or-teste") && !saved.contains("chatgpt"),
+            "{saved}"
+        );
+        assert!(!s.only_engine());
     }
 }

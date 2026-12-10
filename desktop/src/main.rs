@@ -1,11 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod accounts;
 mod app;
 mod brain;
-mod chatgpt;
-mod coach;
 mod engine;
-mod hf;
 mod llm;
 mod mcp;
 mod mcp_auth;

@@ -77,12 +77,6 @@ O que dá para fazer nele:
 - **Acesso à internet.** O agente pesquisa na web e abre páginas para ler; a página aberta também aparece no painel Navegador da sessão.
 - **Painéis em cada sessão:** Terminal, Caderno (Python, guardando as variáveis entre células), Navegador e Arquivos (ler, editar e citar no chat com `@arquivo`).
 - **Memória**, a mesma do terminal: o que as IAs lembram de você entre conversas, em Configurações → Motor do Open-LLMs.
-- **Contas de IA** (Configurações → Contas de IA): use as IAs da internet junto com as do PC.
-  - **ChatGPT com o seu plano Plus ou Pro**, sem chave: o botão "Continuar com o ChatGPT" abre o login da OpenAI no navegador, pelo caminho oficial dela para apps de código aberto. As conversas usam o limite de uso do seu plano.
-  - **OpenRouter** com login pelo navegador: centenas de IAs com uma conta só, sem copiar chave.
-  - **Hugging Face**: as IAs abertas servidas pelo HF (DeepSeek, Qwen, Llama e outras), com o crédito da sua conta HF (contas PRO têm US$ 2 por mês incluídos).
-  - **Anthropic, OpenAI, Google Gemini, Groq, DeepSeek, Mistral e xAI** com a chave da API de cada um: o app abre a página de chaves, você cola e ele confere na hora. A Anthropic não deixa outros apps usarem o login do Claude (Pro e Max), por isso com ela é só por chave.
-  - Chaves e logins ficam guardados só neste PC. Também dá para usar qualquer outro servidor no formato da API de chat da OpenAI ou da Anthropic.
 - **Servidores MCP.** Ligue ferramentas de outros programas, rodando neste PC (ex.: `npx -y @modelcontextprotocol/server-filesystem C:/Projetos`) ou por um endereço na internet, em Configurações → Servidores MCP. Servidores na internet que pedem login com a sua conta mostram **Entrar com a sua conta**: o login abre no navegador, o app guarda neste PC o acesso que o servidor devolve e renova sozinho quando vence (dá para sair em **Sair da conta**). Servidores que usam uma chave fixa recebem a chave nos cabeçalhos. Funciona o formato http atual e o antigo (por eventos, endereços terminados em `/sse`). O agente vê as ferramentas e usa com a sua aprovação.
 - **Skills.** Instruções prontas para certas tarefas: uma pasta com um `SKILL.md` (nome, descrição e os passos). O agente lê a skill certa quando a tarefa pede, ou você escreve `/nome-da-skill` no começo da mensagem. Valem as suas (Configurações → Skills) e as da pasta `.open-llms/skills` de cada projeto.
 - **Plugins.** Pacotes que juntam skills e servidores MCP, instalados de um repositório Git ou de uma pasta (Configurações → Plugins). Formato logo abaixo.
@@ -96,23 +90,18 @@ O que dá para fazer nele:
 
 <p align="center"><img src="docs/img/9-app-extensoes.png" width="820" alt="Servidores MCP nas configurações do app"></p>
 
-<p align="center"><img src="docs/img/10-app-contas.png" width="820" alt="Contas de IA conectadas: ChatGPT, Anthropic e OpenRouter"></p>
-
 ### Treinar
 
 A página **Treinar** (no menu lateral) tem dois modos:
 
 - **Simples**: skills e integrações (servidores MCP) num lugar só. Em breve: a IA responder com base nos seus documentos.
 - **Complexo**, nas IAs do motor próprio:
-  - **Treinar com uma IA treinadora**: escolha uma IA grande de uma das suas contas (a treinadora), uma IA baixada no PC (a aluna) e escreva o objetivo, por exemplo "especialista em cibersegurança, código e engenharia reversa". A treinadora trabalha sozinha: aplica uma prova, cria as aulas (exemplos de pergunta e resposta), manda o motor treinar, aplica a prova de novo e repete onde a aluna ainda erra. O treino é de verdade (LoRA nas últimas camadas, feito pelo próprio motor, no seu PC) e a IA treinada aparece na lista de IAs com o nome do treino no fim. Funciona nas IAs Llama e Qwen do motor próprio. Use como treinadora uma IA aberta (Qwen, DeepSeek, Llama) pela OpenRouter ou pela Hugging Face: as regras da OpenAI, da Anthropic e do Google não permitem usar as respostas delas para treinar outra IA.
   - **Cérebro ao vivo**: mande uma mensagem e veja, palavra por palavra, quanto cada bloco da IA (atenção, rede de neurônios, memória) mudou o "pensamento" e para quais palavras anteriores a atenção olhou. São as medidas reais do motor, não uma animação.
   - **Ajuste de comportamento**: dê exemplos de dois jeitos de falar (por exemplo, animado e triste). O motor mede no cérebro a camada em que os dois mais se separam e, nas respostas, empurra a IA para um dos lados, com a força que você escolher. A resposta com e sem o ajuste aparece lado a lado. Muda o jeito, o tom e o estilo; não ensina fatos novos.
 
-<p align="center"><img src="docs/img/12-app-treinadora.png" width="820" alt="A treinadora ensinou uma IA do PC: nota de 2 para 9 e o erro caindo a cada passo"></p>
-
 <p align="center"><img src="docs/img/11-app-treinar.png" width="820" alt="Página Treinar: o mapa do cérebro do Qwen3 4B com o ajuste animado × triste"></p>
 
-Pela API: `"open_llms": {"cerebro": true}` no pedido de conversa manda o que a IA fez a cada palavra; `POST /v1/ajuste` com `{"model", "a": [...], "b": [...]}` mede o ajuste, e `"open_llms": {"ajuste": 1.5}` usa ele na resposta. `POST /v1/treino` com `{"model", "nome", "exemplos": [{"pergunta", "resposta"}]}` treina um LoRA (`GET /v1/treino` mostra o andamento, `DELETE /v1/treino` para); a IA treinada responde como `"model": "<ia>+<nome>"`, e `GET /v1/lora` lista os treinos salvos.
+Pela API: `"open_llms": {"cerebro": true}` no pedido de conversa manda o que a IA fez a cada palavra; `POST /v1/ajuste` com `{"model", "a": [...], "b": [...]}` mede o ajuste, e `"open_llms": {"ajuste": 1.5}` usa ele na resposta.
 
 ### Fazer um plugin
 

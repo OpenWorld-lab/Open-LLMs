@@ -64,8 +64,6 @@ type Decoder struct {
 	scores                []float32
 	xq                    []q8
 	probe                 Probe
-	lora                  *Lora     // pecinhas treinadas (nil: nenhuma)
-	lu                    []float32 // buffer do LoRA
 }
 
 func (m *Decoder) Probe() *Probe { return &m.probe }
@@ -111,6 +109,7 @@ func LoadDecoder(g *gguf.File, ctx, threads int) (*Decoder, error) {
 		m.ropeScale = float32(g.Float(key("rope.scaling.attn_factor"), 1))
 	}
 
+	kvDim := m.nKV * m.hd
 	m.layers = make([]dlayer, m.nLayer)
 	for i := range m.layers {
 		L := &m.layers[i]
@@ -136,18 +135,10 @@ func LoadDecoder(g *gguf.File, ctx, threads int) (*Decoder, error) {
 		L.bq = f32Tensor(g, p+"attn_q.bias")
 		L.bk = f32Tensor(g, p+"attn_k.bias")
 		L.bv = f32Tensor(g, p+"attn_v.bias")
+		L.kc = make([]byte, 2*m.ctx*kvDim)
+		L.vc = make([]byte, 2*m.ctx*kvDim)
 	}
-	m.setup()
-	return m, nil
-}
 
-// setup cria o cache da conversa, as tabelas do RoPE e os buffers.
-func (m *Decoder) setup() {
-	kvDim := m.nKV * m.hd
-	for i := range m.layers {
-		m.layers[i].kc = make([]byte, 2*m.ctx*kvDim)
-		m.layers[i].vc = make([]byte, 2*m.ctx*kvDim)
-	}
 	// tabela de seno/cosseno do RoPE para todas as posicoes
 	half := m.ropeDim / 2
 	m.cosTab = make([]float32, m.ctx*half)
@@ -178,6 +169,7 @@ func (m *Decoder) setup() {
 	m.logits = make([]float32, m.nVocab)
 	m.scores = make([]float32, m.nHead*m.ctx)
 	m.xq = make([]q8, max(m.nFF, nq, m.nEmbd)/32)
+	return m, nil
 }
 
 func (m *Decoder) Pos() int   { return m.pos }
@@ -231,11 +223,6 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 			m.Pool.Matvec(L.wq, m.h, m.xq, q)
 			m.Pool.Matvec(L.wk, m.h, m.xq, k)
 			m.Pool.Matvec(L.wv, m.h, m.xq, v)
-			if m.lora != nil {
-				m.addLora(li, tQ, m.h, q)
-				m.addLora(li, tK, m.h, k)
-				m.addLora(li, tV, m.h, v)
-			}
 		}
 		addBias(q, L.bq)
 		addBias(k, L.bk)
@@ -292,9 +279,6 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 		})
 		m.probe.attend(m.scores, m.ctx, m.nHead, nPos, 0)
 		m.Pool.Matvec(L.wo, att, m.xq, m.o)
-		if m.lora != nil {
-			m.addLora(li, tO, att, m.o)
-		}
 		m.probe.block('a', m.o, x)
 		for i := range x {
 			x[i] += m.o[i]
@@ -306,10 +290,6 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 			gate, up = m.gate[:m.nFF], m.up
 			m.Pool.Matvec(L.wgate, m.h, m.xq, gate)
 			m.Pool.Matvec(L.wup, m.h, m.xq, up)
-			if m.lora != nil {
-				m.addLora(li, tGate, m.h, gate)
-				m.addLora(li, tUp, m.h, up)
-			}
 		} else { // gate e up juntos (Phi)
 			m.Pool.Matvec(L.wup, m.h, m.xq, m.gate)
 			gate, up = m.gate[:m.nFF], m.gate[m.nFF:]
@@ -318,9 +298,6 @@ func (m *Decoder) Forward(tok int32, wantLogits bool) ([]float32, error) {
 			gate[i] = silu(gate[i]) * up[i]
 		}
 		m.Pool.Matvec(L.wdown, gate, m.xq, m.o)
-		if m.lora != nil {
-			m.addLora(li, tDown, gate, m.o)
-		}
 		m.probe.block('f', m.o, x)
 		for i := range x {
 			x[i] += m.o[i]

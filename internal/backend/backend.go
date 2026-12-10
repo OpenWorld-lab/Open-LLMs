@@ -20,7 +20,6 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/catalog"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/chat"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
-	"github.com/OpenWorld-lab/Open-LLMs/model"
 )
 
 type Msg struct {
@@ -414,18 +413,4 @@ func partialTag(s, tag string) int {
 		}
 	}
 	return 0
-}
-
-// Decoder, Example e SetLora deixam treinar a IA (so o motor proprio).
-func (m *Motor) Decoder() (*model.Decoder, error) { return m.s.Decoder() }
-func (m *Motor) Example(user, assistant string, max int) (model.Example, bool) {
-	return m.s.Example(user, assistant, max)
-}
-func (m *Motor) SetLora(l *model.Lora) error { m.seen = -1; return m.s.SetLora(l) }
-
-// Learner e o backend que pode ser treinado.
-type Learner interface {
-	Decoder() (*model.Decoder, error)
-	Example(user, assistant string, max int) (model.Example, bool)
-	SetLora(l *model.Lora) error
 }

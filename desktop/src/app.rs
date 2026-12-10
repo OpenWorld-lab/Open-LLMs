@@ -27,8 +27,6 @@ pub enum Bg {
     },
     /// Ajuste de comportamento medido no motor.
     Steer(Result<crate::brain::SteerInfo, String>),
-    /// A treinadora: o que ela fez e o andamento do treino.
-    Coach(crate::coach::CoachEv),
     Llm {
         sid: u64,
         ev: LlmEvent,
@@ -53,10 +51,6 @@ pub enum Bg {
         url: String,
         result: Result<(String, String), String>,
     },
-    Models {
-        provider: String,
-        result: Result<Vec<String>, String>,
-    },
     Engine(EngineEvent),
     Catalog(Result<(Vec<CatModel>, engine::Status), String>),
     Mcp {
@@ -72,13 +66,6 @@ pub enum Bg {
     McpLogin {
         name: String,
         result: Result<(), String>,
-    },
-    /// Login com o plano do ChatGPT: o e-mail da conta e as IAs do plano.
-    ChatGpt(Result<(String, Vec<String>), String>),
-    /// Conta de servico de IA conferida: a chave e as IAs que ela libera.
-    Account {
-        id: String,
-        result: Result<(String, Vec<String>), String>,
     },
 }
 
@@ -128,7 +115,6 @@ pub enum View {
 pub enum Section {
     Account,
     Appearance,
-    Providers,
     LocalServer,
     Agents,
     Shortcuts,
@@ -446,18 +432,6 @@ pub struct App {
     pub running_cells: HashSet<u64>,
     pub cell_counter: HashMap<u64, u32>,
     pub browsers: HashMap<u64, BrowserState>,
-    pub model_status: HashMap<String, String>,
-    /// Conta que esta aberta para conectar, a chave digitada, a que esta
-    /// sendo conferida e o ultimo erro de cada uma.
-    pub acct_open: Option<String>,
-    pub acct_key: String,
-    pub acct_busy: Option<String>,
-    pub acct_err: HashMap<String, String>,
-    /// Conta do ChatGPT em que a pessoa entrou e o aviso de boas-vindas.
-    pub chatgpt_email: Option<String>,
-    /// Conta do Hugging Face em que a pessoa entrou pelo navegador.
-    pub hf_user: Option<String>,
-    pub chatgpt_welcome: bool,
     /// O motor do Open-LLMs (o `open-llms api` que o app liga sozinho).
     pub engine: engine::Engine,
     pub catalog: Vec<CatModel>,
@@ -471,7 +445,6 @@ pub struct App {
     pub section: Section,
     /// Pagina Treinar: o teste, o mapa do cerebro e o ajuste.
     pub brain: crate::brain::Brain,
-    pub coach: crate::coach::Coach,
     pub rename: Option<(u64, String)>,
     pub sort_by_name: bool,
     pub show_archived: bool,
@@ -512,7 +485,6 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>) -> App {
         theme::install_fonts(&cc.egui_ctx);
-        egui_extras::install_image_loaders(&cc.egui_ctx);
         let mut st = State::load();
         // arquiva sessoes paradas ha mais dias que o limite escolhido
         if st.archive_inactive {
@@ -561,14 +533,6 @@ impl App {
             running_cells: HashSet::new(),
             cell_counter: HashMap::new(),
             browsers: HashMap::new(),
-            model_status: HashMap::new(),
-            acct_open: None,
-            acct_key: String::new(),
-            acct_busy: None,
-            acct_err: HashMap::new(),
-            chatgpt_email: crate::chatgpt::signed_in(),
-            hf_user: crate::hf::signed_in(),
-            chatgpt_welcome: false,
             engine: engine::Engine::new(),
             catalog: Vec::new(),
             engine_status: None,
@@ -577,9 +541,8 @@ impl App {
             mem_input: String::new(),
             search: String::new(),
             model_filter: String::new(),
-            section: Section::Providers,
+            section: Section::LocalServer,
             brain: Default::default(),
-            coach: Default::default(),
             rename: None,
             sort_by_name: false,
             show_archived: false,
@@ -625,7 +588,6 @@ impl App {
                     "aparencia" => Section::Appearance,
                     "atalhos" => Section::Shortcuts,
                     "limpeza" => Section::Cleanup,
-                    "provedores" | "contas" => Section::Providers,
                     "agente" => Section::Agents,
                     "sobre" => Section::About,
                     "mcp" => Section::Mcp,
@@ -641,17 +603,10 @@ impl App {
             }
             _ => {}
         }
-        if let Some(f) = arg("--treinadora") {
-            crate::coach::load_demo(&mut app, &f);
-            app.view = View::Train;
-        }
         if let Some(f) = arg("--cerebro") {
             crate::brain::load_demo(&mut app.brain, &f);
             app.view = View::Train;
         }
-        // --conectar: abre a conta ja no passo de colar a chave (fotos e testes)
-        app.acct_open = arg("--conectar");
-        app.chatgpt_welcome = arg("--aviso-chatgpt").is_some();
         app.start_engine();
         app.refresh_ext();
         app.sync_mcp();
@@ -1236,9 +1191,7 @@ impl App {
             return;
         }
         let req = ChatRequest {
-            kind: provider.kind,
             base_url: provider.base_url.clone(),
-            api_key: provider.api_key.clone(),
             model: self.st.model.clone(),
             system,
             messages: msgs,
@@ -1508,7 +1461,6 @@ impl App {
             match ev {
                 Bg::Brain { run, ev } => self.brain_event(run, ev),
                 Bg::Steer(r) => self.steer_result(r),
-                Bg::Coach(ev) => self.coach_event(ev),
                 Bg::Llm { sid, ev } => match ev {
                     LlmEvent::Brain(_) => {}
                     LlmEvent::Delta(t) => {
@@ -1717,61 +1669,6 @@ impl App {
                         self.upd = UpdState::Failed(e);
                     }
                 },
-                Bg::ChatGpt(result) => {
-                    self.acct_busy = None;
-                    let id = crate::chatgpt::PROVIDER.to_string();
-                    match result {
-                        Ok((email, models)) => {
-                            let n = models.len();
-                            if let Some(p) = self.st.providers.iter_mut().find(|p| p.id == id) {
-                                p.models = models;
-                                p.enabled = true;
-                            }
-                            self.chatgpt_email = Some(email);
-                            self.acct_err.remove(&id);
-                            self.acct_open = None;
-                            self.model_status.insert(id, format!("{n} IAs"));
-                            if !self.st.chatgpt_welcome_seen {
-                                self.chatgpt_welcome = true;
-                            }
-                            self.st.save();
-                        }
-                        Err(e) => {
-                            self.acct_err.insert(id, e);
-                        }
-                    }
-                }
-                Bg::Account { id, result } => {
-                    self.acct_busy = None;
-                    match result {
-                        Ok((key, models)) => {
-                            let n = models.len();
-                            if id == crate::hf::PROVIDER {
-                                self.hf_user = if key.is_empty() {
-                                    crate::hf::signed_in()
-                                } else {
-                                    None
-                                };
-                            }
-                            let mut name = id.clone();
-                            if let Some(p) = self.st.providers.iter_mut().find(|p| p.id == id) {
-                                p.api_key = key;
-                                p.models = models;
-                                p.enabled = true;
-                                name = p.name.clone();
-                            }
-                            self.acct_err.remove(&id);
-                            self.acct_open = None;
-                            self.acct_key.clear();
-                            self.model_status.insert(id, format!("{n} IAs"));
-                            self.st.save();
-                            self.notify(format!("{name} conectada: {n} IAs no menu"));
-                        }
-                        Err(e) => {
-                            self.acct_err.insert(id, e);
-                        }
-                    }
-                }
                 Bg::McpLogin { name, result } => match result {
                     Ok(()) => {
                         self.notify(format!("Login feito: ligando {name}"));
@@ -1795,202 +1692,8 @@ impl App {
                         Err(e) => self.plugin_note = e,
                     }
                 }
-                Bg::Models { provider, result } => match result {
-                    Ok(list) => {
-                        self.model_status
-                            .insert(provider.clone(), format!("{} IAs", list.len()));
-                        if let Some(p) = self.st.providers.iter_mut().find(|p| p.id == provider) {
-                            p.models = list;
-                        }
-                    }
-                    Err(e) => {
-                        self.model_status.insert(provider, e);
-                    }
-                },
             }
         }
-    }
-
-    /// Confere a chave pedindo a lista de IAs; se der certo, a conta fica conectada.
-    pub fn connect_account(&mut self, id: &str, key: String) {
-        let Some(p) = self.st.provider(id).cloned() else {
-            return;
-        };
-        let key = key.trim().to_string();
-        if key.is_empty() {
-            self.acct_err
-                .insert(id.into(), "Cole a chave primeiro.".into());
-            return;
-        }
-        self.acct_busy = Some(id.into());
-        self.acct_err.remove(id);
-        let (tx, ctx, id) = (self.tx.clone(), self.ctx.clone(), id.to_string());
-        std::thread::spawn(move || {
-            let result = crate::accounts::verify(&id, p.kind, &p.base_url, &key).map(|m| (key, m));
-            let _ = tx.send(Bg::Account { id, result });
-            ctx.request_repaint();
-        });
-    }
-
-    /// Entra com a conta pelo navegador (OpenRouter) e ja confere a chave.
-    pub fn login_account(&mut self, id: &str) {
-        let Some(p) = self.st.provider(id).cloned() else {
-            return;
-        };
-        self.acct_busy = Some(id.into());
-        self.acct_err.remove(id);
-        let (tx, ctx, id) = (self.tx.clone(), self.ctx.clone(), id.to_string());
-        std::thread::spawn(move || {
-            // nos testes, OPEN_LLMS_LOGIN_SEM_NAVEGADOR segue o endereco sem abrir o navegador
-            let open = |u: &str| {
-                if std::env::var_os("OPEN_LLMS_LOGIN_SEM_NAVEGADOR").is_some() {
-                    let u = u.to_string();
-                    std::thread::spawn(move || {
-                        let _ = ureq::get(&u).call();
-                    });
-                } else {
-                    tools::open_external(u)
-                }
-            };
-            let result = if id == crate::hf::PROVIDER {
-                // o acesso fica com o modulo do HF (que renova sozinho): a chave fica vazia
-                crate::hf::login(&open).and_then(|_| {
-                    let token = crate::hf::bearer()?;
-                    crate::accounts::verify(&id, p.kind, &p.base_url, &token)
-                        .map(|m| (String::new(), m))
-                })
-            } else {
-                crate::accounts::openrouter_login(&open).and_then(|key| {
-                    crate::accounts::verify(&id, p.kind, &p.base_url, &key).map(|m| (key, m))
-                })
-            };
-            let _ = tx.send(Bg::Account { id, result });
-            ctx.request_repaint();
-        });
-    }
-
-    /// Entra com o plano do ChatGPT pelo navegador e traz as IAs do plano.
-    pub fn login_chatgpt(&mut self) {
-        let id = crate::chatgpt::PROVIDER;
-        self.acct_busy = Some(id.into());
-        self.acct_err.remove(id);
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        std::thread::spawn(move || {
-            let open = |u: &str| {
-                if std::env::var_os("OPEN_LLMS_LOGIN_SEM_NAVEGADOR").is_some() {
-                    let u = u.to_string();
-                    std::thread::spawn(move || {
-                        let _ = ureq::get(&u).call();
-                    });
-                } else {
-                    tools::open_external(u)
-                }
-            };
-            let result = crate::chatgpt::login(&open)
-                .and_then(|email| crate::chatgpt::models().map(|m| (email, m)));
-            let _ = tx.send(Bg::ChatGpt(result));
-            ctx.request_repaint();
-        });
-    }
-
-    /// Aviso de uma vez so: as conversas por aqui usam o plano do ChatGPT.
-    fn chatgpt_welcome_ui(&mut self, ctx: &egui::Context, p: &Palette) {
-        if !self.chatgpt_welcome {
-            return;
-        }
-        let mut close = false;
-        let frame = egui::Frame::new()
-            .fill(if p.dark {
-                p.raised
-            } else {
-                egui::Color32::WHITE
-            })
-            .stroke(Stroke::new(1.0_f32, p.panel_border))
-            .corner_radius(CornerRadius::same(16))
-            .inner_margin(Margin::same(28))
-            .shadow(theme::popover_shadow(p));
-        egui::Modal::new(Id::new("chatgpt-boas-vindas")).frame(frame).show(ctx, |ui| {
-            ui.set_width(420.0);
-            ui.label(
-                egui::RichText::new("Você está usando o seu plano do ChatGPT")
-                    .font(theme::strong(18.0))
-                    .color(p.text_strong),
-            );
-            ui.add_space(12.0);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new("As conversas com as IAs da OpenAI por aqui usam o limite de uso do seu plano Plus ou Pro, o mesmo dos outros apps em que você entra com o ChatGPT. O Open-LLMs não cobra nada por isso.")
-                        .color(p.text)
-                        .size(14.0),
-                )
-                .wrap(),
-            );
-            ui.add_space(22.0);
-            ui.horizontal(|ui| {
-                if theme::primary_button(ui, p, "Entendi", true).clicked() {
-                    close = true;
-                }
-                if theme::ghost_button(ui, p, "Gerenciar uso  ↗", true).clicked() {
-                    tools::open_external(crate::chatgpt::USAGE_URL);
-                }
-            });
-        });
-        if close {
-            self.chatgpt_welcome = false;
-            self.st.chatgpt_welcome_seen = true;
-            self.st.save();
-        }
-    }
-
-    /// Desconecta: apaga a chave guardada e tira as IAs do menu.
-    pub fn disconnect_account(&mut self, id: &str) {
-        if id == crate::chatgpt::PROVIDER {
-            self.chatgpt_email = None;
-            std::thread::spawn(crate::chatgpt::logout);
-        }
-        if id == crate::hf::PROVIDER {
-            self.hf_user = None;
-            crate::hf::logout();
-        }
-        if let Some(p) = self.st.providers.iter_mut().find(|p| p.id == id) {
-            p.api_key.clear();
-            p.models.clear();
-            p.enabled = false;
-        }
-        if self.st.model_provider == id {
-            self.st.model_provider = engine::PROVIDER.into();
-            self.st.model.clear();
-        }
-        self.model_status.remove(id);
-        self.st.save();
-    }
-
-    pub fn refresh_models(&mut self, provider: &str) {
-        let Some(p) = self.st.provider(provider).cloned() else {
-            return;
-        };
-        if p.id == engine::PROVIDER {
-            self.load_catalog();
-            return;
-        }
-        self.model_status
-            .insert(p.id.clone(), "Procurando IAs…".into());
-        let tx = self.tx.clone();
-        let ctx = self.ctx.clone();
-        std::thread::spawn(move || {
-            let result = llm::list_models(p.kind, &p.base_url, &p.api_key).map(|m| {
-                if crate::accounts::service(&p.id).is_some() {
-                    crate::accounts::chat_models(&p.id, m)
-                } else {
-                    m
-                }
-            });
-            let _ = tx.send(Bg::Models {
-                provider: p.id,
-                result,
-            });
-            ctx.request_repaint();
-        });
     }
 
     // ---------- keyboard ----------
@@ -3231,7 +2934,7 @@ impl App {
             .filter(|p| p.enabled)
             .cloned()
             .collect();
-        let mut refresh = None;
+        let mut refresh = false;
         let mut pick: Option<(String, String)> = None;
         egui::ScrollArea::vertical()
             .max_height(420.0)
@@ -3262,14 +2965,9 @@ impl App {
                                 .on_hover_text("Atualizar a lista")
                                 .clicked()
                             {
-                                refresh = Some(prov.id.clone());
+                                refresh = true;
                             }
-                            let note = if prov.id == engine::PROVIDER {
-                                Some(&self.catalog_note)
-                            } else {
-                                self.model_status.get(&prov.id)
-                            };
-                            if let Some(s) = note.filter(|s| !s.is_empty()) {
+                            if let Some(s) = Some(&self.catalog_note).filter(|s| !s.is_empty()) {
                                 ui.label(
                                     egui::RichText::new(truncate(s, 40))
                                         .color(p.text3)
@@ -3279,7 +2977,7 @@ impl App {
                             }
                         });
                     });
-                    if prov.id == engine::PROVIDER {
+                    {
                         let mut list: Vec<&CatModel> = self
                             .catalog
                             .iter()
@@ -3299,26 +2997,7 @@ impl App {
                             }
                         }
                         ui.add_space(6.0);
-                        continue;
                     }
-                    if prov.models.is_empty() {
-                        ui.label(
-                            egui::RichText::new("Nenhuma IA listada ainda: aperte ↻")
-                                .color(p.text3)
-                                .size(12.5),
-                        );
-                    }
-                    for m in prov
-                        .models
-                        .iter()
-                        .filter(|m| filter.is_empty() || m.to_lowercase().contains(&filter))
-                    {
-                        let sel = self.st.model_provider == prov.id && &self.st.model == m;
-                        if menu_item(ui, p, None, &truncate(m, 40), None, sel) {
-                            pick = Some((prov.id.clone(), m.clone()));
-                        }
-                    }
-                    ui.add_space(6.0);
                 }
             });
         if let Some((pid, m)) = pick {
@@ -3327,19 +3006,6 @@ impl App {
             ui.memory_mut(|mm| mm.close_popup());
         }
         ui.separator();
-        if self.st.model_provider == crate::chatgpt::PROVIDER {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Usando o plano do ChatGPT")
-                        .color(p.muted)
-                        .size(12.5),
-                );
-                if ui.link("Gerenciar uso ↗").clicked() {
-                    tools::open_external(crate::chatgpt::USAGE_URL);
-                }
-            });
-            ui.separator();
-        }
         ui.horizontal(|ui| {
             let key = format!("{}/{}", self.st.model_provider, self.st.model);
             let fav = self.st.favourites.contains(&key);
@@ -3358,14 +3024,9 @@ impl App {
                     self.st.favourites.push(key);
                 }
             }
-            if ui.button("Conectar contas…").clicked() {
-                self.view = View::Settings;
-                self.section = Section::Providers;
-                ui.memory_mut(|mm| mm.close_popup());
-            }
         });
-        if let Some(id) = refresh {
-            self.refresh_models(&id);
+        if refresh {
+            self.load_catalog();
         }
     }
 
@@ -4176,7 +3837,6 @@ impl eframe::App for App {
         }
         let p = self.pal();
         self.title_bar(ctx, &p);
-        self.chatgpt_welcome_ui(ctx, &p);
         let show_side = self.sidebar_visible();
         if show_side {
             egui::SidePanel::left("side")

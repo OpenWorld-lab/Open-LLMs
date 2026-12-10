@@ -24,7 +24,6 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/memory"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/runner"
 	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
-	"github.com/OpenWorld-lab/Open-LLMs/model"
 )
 
 // Opener abre uma IA (baixando o que faltar). prog recebe o que esta
@@ -46,10 +45,6 @@ type Server struct {
 	cached []backend.Msg // conversa que o motor tem no cache
 	status string        // o que esta fazendo agora (para /v1/status)
 	steers map[string]*steer
-
-	train     *TrainState            // o treino atual (ou o ultimo)
-	loraCache map[string]*model.Lora // LoRAs ja lidos do disco
-	loraOn    string                 // o LoRA ligado na IA carregada ("" nenhum)
 }
 
 // steer e um ajuste de comportamento medido numa IA: a diferenca entre o
@@ -108,11 +103,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/chat/completions", s.chat)
 	mux.HandleFunc("POST /v1/ajuste", s.measure)
 	mux.HandleFunc("DELETE /v1/ajuste", s.dropSteer)
-	mux.HandleFunc("POST /v1/treino", s.startTrain)
-	mux.HandleFunc("GET /v1/treino", s.trainState)
-	mux.HandleFunc("DELETE /v1/treino", s.stopTrain)
-	mux.HandleFunc("GET /v1/lora", s.loras)
-	mux.HandleFunc("DELETE /v1/lora", s.dropLora)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// so quem esta neste PC: um site aberto no navegador nao chega aqui
 		// trocando o nome do endereco (DNS rebinding)
@@ -165,16 +155,6 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 			m.Label, m.Family, m.Strong, m.SizeGB, m.MinRAM(), m.Fit(s.Info.RAMGB),
 			s.R.HasModel(m), m.OwnMotor, m.Local, m.ID == active}})
 	}
-	// as IAs treinadas aparecem como IAs novas: "base+nome"
-	for _, li := range s.savedLoras() {
-		m, ok := catalog.ByID(li.Modelo)
-		if !ok {
-			continue
-		}
-		data = append(data, modelInfo{m.ID + "+" + li.Nome, "model", li.Data.Unix(), "open-llms", extraInfo{
-			m.Label + " + " + li.Nome, m.Family, fmt.Sprintf("Treinada com %d exemplos.", li.Exemplos), m.SizeGB, m.MinRAM(),
-			m.Fit(s.Info.RAMGB), s.R.HasModel(m), true, m.Local, false}})
-	}
 	writeJSON(w, map[string]any{"object": "list", "data": data})
 }
 
@@ -208,10 +188,6 @@ type chatReq struct {
 		// Ajuste usa o ajuste de comportamento medido nesta IA, com esta
 		// forca (positiva puxa para o jeito A, negativa para o B)
 		Ajuste *float64 `json:"ajuste"`
-		// Lora usa uma versao treinada da IA (o nome do treino)
-		Lora string `json:"lora"`
-		// SemMemoria nao poe a memoria do usuario (provas do treino)
-		SemMemoria bool `json:"sem_memoria"`
 	} `json:"open_llms"`
 }
 
@@ -244,17 +220,12 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "pedido invalido: "+err.Error())
 		return
 	}
-	base, trained, _ := strings.Cut(strings.TrimPrefix(req.Model, "open-llms/"), "+")
-	mo, ok := catalog.ByID(base)
+	mo, ok := catalog.ByID(strings.TrimPrefix(req.Model, "open-llms/"))
 	if !ok {
 		fail(w, 404, fmt.Sprintf("a IA %q nao existe no catalogo do Open-LLMs", req.Model))
 		return
 	}
-	if req.Extra.Lora == "" {
-		req.Extra.Lora = trained
-	}
-	req.Extra.Lora = LoraName(req.Extra.Lora)
-	motor := mo.OwnMotor && (req.Extra.Motor != "llama.cpp" || req.Extra.Lora != "")
+	motor := mo.OwnMotor && req.Extra.Motor != "llama.cpp"
 
 	var system []string
 	var hist []backend.Msg
@@ -280,13 +251,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// "lembra que..." vai para a memoria, em qualquer app que use a API
-	if !req.Extra.SemMemoria {
-		if fact, ok := memory.Detect(hist[len(hist)-1].Content); ok {
-			memory.Add(s.R.Home, fact)
-		}
-		if p := memory.Prompt(memory.Load(s.R.Home)); p != "" {
-			system = append(system, p)
-		}
+	if fact, ok := memory.Detect(hist[len(hist)-1].Content); ok {
+		memory.Add(s.R.Home, fact)
+	}
+	if p := memory.Prompt(memory.Load(s.R.Home)); p != "" {
+		system = append(system, p)
 	}
 
 	out := newOut(w, req.Stream, mo.ID)
@@ -313,10 +282,6 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		hist = append([]backend.Msg{{Role: "system", Content: strings.Join(system, "\n\n")}}, hist...)
 	}
 
-	if err := s.useLora(mo.ID, be, req.Extra.Lora); err != nil {
-		out.fail(err)
-		return
-	}
 	s.mu.Lock()
 	// o motor guarda a conversa no cache; se o app mandou outra conversa,
 	// comeca do zero (senao uma conversa vazaria para a outra)
@@ -508,11 +473,6 @@ func (s *Server) ensure(ctx context.Context, mo catalog.Model, motor bool, statu
 		s.mu.Unlock()
 		return be, nil
 	}
-	if j := s.train; j != nil && j.tr != nil {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("treinando %s agora: espere o treino acabar ou pare ele", j.Nome)
-	}
-	s.loraOn = ""
 	if s.be != nil {
 		s.be.Close()
 		s.be, s.active, s.cached = nil, "", nil
