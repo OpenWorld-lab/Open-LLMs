@@ -170,7 +170,13 @@ As famílias da Google, Alibaba, Meta e Microsoft também têm o próprio reposi
 
 ## Converter outras IAs
 
-Quer uma IA que não está na lista? O conversor do Open-LLMs pega o modelo original do Hugging Face (os arquivos `.safetensors`) e transforma no formato que o app lê:
+Quer uma IA que não está na lista? O conversor do Open-LLMs pega o modelo original do Hugging Face (os arquivos `.safetensors`) e transforma no formato que o app lê.
+
+No app de janela, a página **Converter** (logo abaixo do Treinar) faz tudo isso sem terminal: cole o nome ou o link da IA (ou escolha uma pasta), escolha o tamanho e clique em Converter. O andamento do download e da conversão aparece na tela, e no fim dá para conversar com ela direto.
+
+![A página Converter do app](docs/img/13-app-converter.png)
+
+No terminal:
 
 ```bash
 open-llms converter Qwen/Qwen2.5-1.5B-Instruct

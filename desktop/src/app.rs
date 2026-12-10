@@ -112,6 +112,7 @@ pub enum View {
     Saved,
     Settings,
     Train,
+    Convert,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -449,6 +450,8 @@ pub struct App {
     /// Pagina Treinar: o teste, o mapa do cerebro e o ajuste.
     pub brain: crate::brain::Brain,
     pub coach: crate::coach::Coach,
+    /// Pagina Converter: baixa e converte IAs do Hugging Face.
+    pub conv: crate::converter::Converter,
     pub rename: Option<(u64, String)>,
     pub sort_by_name: bool,
     pub show_archived: bool,
@@ -548,6 +551,7 @@ impl App {
             section: Section::LocalServer,
             brain: Default::default(),
             coach: Default::default(),
+            conv: Default::default(),
             rename: None,
             sort_by_name: false,
             show_archived: false,
@@ -582,6 +586,7 @@ impl App {
         match arg("--tela").as_deref() {
             Some("busca") => app.view = View::Search,
             Some("salvos") => app.view = View::Saved,
+            Some("converter") => app.view = View::Convert,
             Some(t) if t.starts_with("treinar") => {
                 app.view = View::Train;
                 app.brain.simple = t.ends_with(":simples");
@@ -611,6 +616,12 @@ impl App {
         if let Some(f) = arg("--treinadora") {
             crate::coach::load_demo(&mut app, &f);
             app.view = View::Train;
+        }
+        // --converter usuario/modelo: abre o Converter e ja comeca (para as fotos de teste)
+        if let Some(src) = arg("--converter") {
+            app.view = View::Convert;
+            app.conv.src = src;
+            app.conv.start(app.ctx.clone());
         }
         if let Some(f) = arg("--cerebro") {
             crate::brain::load_demo(&mut app.brain, &f);
@@ -1836,6 +1847,9 @@ impl App {
         }
         if Self::nav_item(ui, p, ic::TRAIN, "Treinar", self.view == View::Train).clicked() {
             self.view = View::Train;
+        }
+        if Self::nav_item(ui, p, ic::CONVERT, "Converter", self.view == View::Convert).clicked() {
+            self.view = View::Convert;
         }
         ui.add_space(13.0);
         // Workspace filter row.
@@ -3641,6 +3655,7 @@ impl App {
             || self.pending_run.is_some()
             || !self.running_cells.is_empty()
             || self.terms.values().any(|t| t.running)
+            || self.conv.state.lock().unwrap().running
             || !self.streams.is_empty()
             || self
                 .st
@@ -3795,6 +3810,7 @@ impl eframe::App for App {
                     View::Search => self.search_page(&mut child, &p),
                     View::Saved => self.saved_page(&mut child, &p),
                     View::Train => self.train_page(&mut child, &p),
+                    View::Convert => self.convert_page(&mut child, &p),
                     View::Settings => self.settings_page(&mut child, &p),
                 }
             });

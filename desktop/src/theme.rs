@@ -444,6 +444,7 @@ pub mod ic {
     pub const OPEN: char = '\u{E8A7}';
     pub const STAR: char = '\u{E734}';
     pub const TRAIN: char = '\u{E7BE}';
+    pub const CONVERT: char = '\u{E8AB}';
 }
 
 /// Phosphor (licenca MIT), no Mac e no Linux, onde a fonte da Segoe nao existe.
@@ -488,6 +489,7 @@ pub mod ic {
     pub const OPEN: char = '\u{E5DE}';
     pub const STAR: char = '\u{E46A}';
     pub const TRAIN: char = '\u{E762}';
+    pub const CONVERT: char = '\u{E094}';
 }
 
 pub fn apply(ctx: &egui::Context, dark: bool) {

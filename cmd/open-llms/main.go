@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/OpenWorld-lab/Open-LLMs/convert"
 	"github.com/OpenWorld-lab/Open-LLMs/gguf"
@@ -91,16 +92,23 @@ func main() {
 		if len(args) < 2 {
 			fail(fmt.Errorf("falta o modelo: open-llms converter usuario/modelo [q4_0|q8_0|f16]"))
 		}
-		q, pub := "q4_0", false
+		q, pub, js := "q4_0", false, false
 		for _, a := range args[2:] {
 			switch a = strings.ToLower(a); a {
 			case "--publicar", "-p", "--publish":
 				pub = true
+			case "--json":
+				js = true // o app de janela le o progresso linha por linha
 			default:
 				q = a
 			}
 		}
-		if err := runConvert(app.R.Home, app.R.ModelDir(), args[1], q, pub); err != nil {
+		rep := &convReport{js: js}
+		if err := runConvert(app.R.Home, app.R.ModelDir(), args[1], q, pub, rep); err != nil {
+			if js {
+				rep.emit(map[string]any{"erro": strings.TrimSpace(err.Error())})
+				os.Exit(1)
+			}
 			fail(err)
 		}
 	case "app":
@@ -190,8 +198,41 @@ func fail(err error) {
 	os.Exit(1)
 }
 
+// convReport mostra o progresso da conversao: barras no terminal ou, com
+// --json, uma linha JSON por evento para o app de janela.
+type convReport struct {
+	js   bool
+	last time.Time
+}
+
+func (r *convReport) emit(m map[string]any) {
+	b, _ := json.Marshal(m)
+	fmt.Println(string(b))
+}
+
+// step conta uma etapa ("conferindo", "baixando", "convertendo").
+func (r *convReport) step(etapa, text string) {
+	if r.js {
+		r.emit(map[string]any{"etapa": etapa})
+		return
+	}
+	fmt.Println(text)
+}
+
+// progress manda o andamento sem inundar o app (no maximo 8 por segundo).
+func (r *convReport) progress(etapa string, done, total int64) {
+	if done < total && time.Since(r.last) < 125*time.Millisecond {
+		return
+	}
+	r.last = time.Now()
+	r.emit(map[string]any{"etapa": etapa, "feito": done, "total": total})
+}
+
 // runConvert baixa (se for um repositorio) e converte um modelo do Hugging Face.
-func runConvert(home, modelDir, src, q string, pub bool) error {
+func runConvert(home, modelDir, src, q string, pub bool, rep *convReport) error {
+	if q != "q4_0" && q != "q8_0" && q != "f16" {
+		return fmt.Errorf("compressao %q desconhecida: use q4_0, q8_0 ou f16", q)
+	}
 	if pub { // confere a chave antes de baixar e converter
 		user, err := convert.CheckAccess(convert.Token())
 		if err != nil {
@@ -205,7 +246,7 @@ func runConvert(home, modelDir, src, q string, pub bool) error {
 			return fmt.Errorf("use usuario/modelo (como Qwen/Qwen2.5-1.5B-Instruct) ou uma pasta")
 		}
 		src = strings.TrimPrefix(strings.TrimPrefix(src, "https://huggingface.co/"), "hf.co/")
-		fmt.Println("Conferindo " + src + " no Hugging Face...")
+		rep.step("conferindo", "Conferindo "+src+" no Hugging Face...")
 		files, err := convert.HubFiles(src)
 		if err != nil {
 			return err
@@ -214,14 +255,36 @@ func runConvert(home, modelDir, src, q string, pub bool) error {
 		for _, f := range files {
 			total += f.Size
 		}
-		fmt.Printf("Baixando %d arquivos (%.1f GB)...\n", len(files), float64(total)/(1<<30))
 		dir = filepath.Join(home, "hf", strings.ReplaceAll(src, "/", "__"))
 		name = src[strings.Index(src, "/")+1:]
-		err = convert.Download(src, files, dir, func(n string) func(int64, int64) {
+		if rep.js {
+			// soma o que ja estava baixado (de uma tentativa anterior) e cada arquivo
+			var base int64
+			for _, f := range files {
+				if st, err := os.Stat(filepath.Join(dir, f.Name)); err == nil && st.Size() == f.Size {
+					base += f.Size
+				}
+			}
+			rep.progress("baixando", base, total)
+			err = convert.Download(src, files, dir, func(n string) func(int64, int64) {
+				var size int64
+				for _, f := range files {
+					if f.Name == n {
+						size = f.Size
+					}
+				}
+				start := base
+				base += size
+				return func(d, _ int64) { rep.progress("baixando", start+d, total) }
+			})
+		} else {
+			fmt.Printf("Baixando %d arquivos (%.1f GB)...\n", len(files), float64(total)/(1<<30))
+			err = convert.Download(src, files, dir, func(n string) func(int64, int64) {
+				fmt.Println()
+				return ui.ProgressBar(n)
+			})
 			fmt.Println()
-			return ui.ProgressBar(n)
-		})
-		fmt.Println()
+		}
 		if err != nil {
 			return err
 		}
@@ -233,10 +296,15 @@ func runConvert(home, modelDir, src, q string, pub bool) error {
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return err
 	}
-	fmt.Println("Convertendo para " + strings.ToUpper(q) + "...")
-	err := convert.Convert(convert.Options{Dir: dir, Out: out, Type: q, Name: name,
-		Progress: func(d, t int) { fmt.Printf("\n  %d de %d tensores", d, t) }})
-	fmt.Println()
+	rep.step("convertendo", "Convertendo para "+strings.ToUpper(q)+"...")
+	prog := func(d, t int) { fmt.Printf("\n  %d de %d tensores", d, t) }
+	if rep.js {
+		prog = func(d, t int) { rep.progress("convertendo", int64(d), int64(t)) }
+	}
+	err := convert.Convert(convert.Options{Dir: dir, Out: out, Type: q, Name: name, Progress: prog})
+	if !rep.js {
+		fmt.Println()
+	}
 	if err != nil {
 		return err
 	}
@@ -249,6 +317,10 @@ func runConvert(home, modelDir, src, q string, pub bool) error {
 		os.RemoveAll(dir) // os originais ocupam muito espaco
 	}
 	st, _ := os.Stat(out)
+	if rep.js {
+		rep.emit(map[string]any{"pronto": true, "id": id, "arquivo": filepath.Base(out), "gb": float64(st.Size()) / (1 << 30)})
+		return nil
+	}
 	fmt.Printf("Pronto: %s (%.1f GB).\nAbra o open-llms e escolha em Ctrl+P > %s, ou rode: open-llms run %s\n",
 		filepath.Base(out), float64(st.Size())/(1<<30), catalog.LocalFamily, id)
 	return nil

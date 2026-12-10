@@ -3,6 +3,7 @@ mod agent;
 mod app;
 mod brain;
 mod coach;
+mod converter;
 mod engine;
 mod llm;
 mod mcp;
