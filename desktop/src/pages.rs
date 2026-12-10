@@ -452,7 +452,12 @@ impl App {
             ui.set_width(ui.available_width());
             Self::card_title(ui, p, "Memória");
             ui.label(RichText::new("O que as IAs do Open-LLMs lembram sobre você em toda conversa. Fica só neste PC. Você também pode dizer no chat \"lembre que…\".").color(p.muted).size(13.0));
-            ui.add_space(8.0);
+            ui.add_space(10.0);
+            if theme::switch_label(ui, p, &mut self.st.memory_auto, "Guardar sozinha o que for importante").changed() {
+                self.st.save();
+            }
+            ui.label(RichText::new("Quando você conta algo sobre você (nome, trabalho, projetos, como prefere as respostas), a IA anota aqui depois de responder.").color(p.text3).size(12.5));
+            ui.add_space(10.0);
             if home.is_empty() {
                 ui.label(RichText::new("Aparece quando o motor estiver ligado.").color(p.text3).size(13.0));
                 return;

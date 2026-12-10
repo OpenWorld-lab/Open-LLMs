@@ -212,6 +212,8 @@ type chatReq struct {
 		Lora string `json:"lora"`
 		// SemMemoria nao poe a memoria do usuario (provas do treino)
 		SemMemoria bool `json:"sem_memoria"`
+		// MemoriaAuto false: nao guarda sozinha o que a pessoa contou de si
+		MemoriaAuto *bool `json:"memoria_auto"`
 	} `json:"open_llms"`
 }
 
@@ -280,9 +282,16 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// "lembra que..." vai para a memoria, em qualquer app que use a API
+	// memoria automatica: so para mensagens que a pessoa escreveu (nao
+	// resultados de ferramenta) e quando ela nao pediu "lembra que..."
+	autoMem := ""
 	if !req.Extra.SemMemoria {
-		if fact, ok := memory.Detect(hist[len(hist)-1].Content); ok {
+		last := hist[len(hist)-1].Content
+		if fact, ok := memory.Detect(last); ok {
 			memory.Add(s.R.Home, fact)
+		} else if n := len(req.Messages); n > 0 && req.Messages[n-1].Role == "user" &&
+			(req.Extra.MemoriaAuto == nil || *req.Extra.MemoriaAuto) && memory.Worth(last) {
+			autoMem = last
 		}
 		if p := memory.Prompt(memory.Load(s.R.Home)); p != "" {
 			system = append(system, p)
@@ -372,6 +381,42 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.done(st)
+	if err == nil && autoMem != "" {
+		s.remember(be, autoMem)
+	}
+}
+
+// remember pede para a IA (ja carregada, ainda com a vez) anotar o que a
+// pessoa contou de si, e guarda na memoria. Roda depois da resposta ir para
+// o app, entao a pessoa nao espera por isso.
+func (s *Server) remember(be backend.Backend, msg string) {
+	known := memory.Load(s.R.Home)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	s.status, s.cached = "Anotando na memória", nil
+	s.mu.Unlock()
+	be.Reset() // a conversa do cache nao serve para este pedido
+	var out strings.Builder
+	_, err := be.Send(ctx, []backend.Msg{{Role: "user", Content: memory.ExtractPrompt(msg, known)}}, func(t string, thinking bool) {
+		if thinking {
+			return
+		}
+		out.WriteString(t)
+		if out.Len() > 600 { // ja passou do que uns fatos curtos precisam
+			cancel()
+		}
+	})
+	be.Reset()
+	s.mu.Lock()
+	s.status = ""
+	s.mu.Unlock()
+	if err != nil && ctx.Err() == nil {
+		return
+	}
+	for _, f := range memory.ParseFacts(out.String(), msg, known) {
+		memory.Add(s.R.Home, f)
+	}
 }
 
 // ---------- /v1/ajuste: ajuste de comportamento ----------

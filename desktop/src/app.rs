@@ -1155,8 +1155,15 @@ impl App {
                 return;
             }
             provider.base_url = self.engine.url();
+            let mut ol = serde_json::Map::new();
             if self.st.motor == Motor::LlamaCpp {
-                extra_body = Some(serde_json::json!({"open_llms": {"motor": "llama.cpp"}}));
+                ol.insert("motor".into(), "llama.cpp".into());
+            }
+            if !self.st.memory_auto {
+                ol.insert("memoria_auto".into(), false.into());
+            }
+            if !ol.is_empty() {
+                extra_body = Some(serde_json::json!({ "open_llms": ol }));
             }
         }
         let mode = self.st.mode;

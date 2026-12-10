@@ -64,6 +64,16 @@ func main() {
 	catalog.LoadRemote(app.R.Home)
 	catalog.LoadLocal(app.R.ModelDir())
 	args := os.Args[1:]
+	// baixado pelo site e aberto com dois cliques: abre o app de janela, que
+	// e o que quem nao usa terminal espera
+	clicked := len(args) == 0 && sys.OpenedByClick()
+	if clicked {
+		args = []string{"app"}
+		failHook = func() {
+			fmt.Println("\nAperte Enter para fechar.")
+			fmt.Scanln()
+		}
+	}
 	if len(args) == 0 {
 		if err := tui.Run(app.R, app.Info, version); err != nil {
 			fail(err)
@@ -193,8 +203,13 @@ func main() {
 	}
 }
 
+// failHook roda antes de sair com erro (aberto com dois cliques, segura a
+// janela para a pessoa conseguir ler o que aconteceu).
+var failHook = func() {}
+
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "open-llms: "+strings.TrimSpace(err.Error()))
+	failHook()
 	os.Exit(1)
 }
 

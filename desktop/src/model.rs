@@ -301,6 +301,8 @@ pub struct State {
     pub plugins_off: Vec<String>,
     /// Baixar e instalar as versoes novas sozinho.
     pub auto_update: bool,
+    /// A IA guarda sozinha na memoria o que a pessoa conta de si.
+    pub memory_auto: bool,
 }
 
 fn one() -> f32 {
@@ -361,6 +363,7 @@ impl Default for State {
             skills_off: Vec::new(),
             plugins_off: Vec::new(),
             auto_update: true,
+            memory_auto: true,
         }
     }
 }
