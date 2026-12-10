@@ -382,7 +382,7 @@ impl App {
                         ui.add_space(24.0);
                     });
             });
-        if self.brain.running || self.brain.measuring {
+        if self.brain.running || self.brain.measuring || self.coach.running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
         }
@@ -432,6 +432,8 @@ impl App {
     }
 
     fn train_complex(&mut self, ui: &mut egui::Ui, p: &Palette, models: &[(String, String)]) {
+        self.coach_card(ui, p, models);
+        ui.add_space(12.0);
         if models.is_empty() && self.brain.runs.is_empty() {
             card(p).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -579,7 +581,7 @@ fn steer_label(b: &Brain) -> String {
     format!("{} × {}", name_or(&b.a_name, "A"), name_or(&b.b_name, "B"))
 }
 
-fn card(p: &Palette) -> egui::Frame {
+pub fn card(p: &Palette) -> egui::Frame {
     egui::Frame::new()
         .fill(if p.dark { p.raised } else { Color32::WHITE })
         .stroke(Stroke::new(1.0_f32, p.panel_border))

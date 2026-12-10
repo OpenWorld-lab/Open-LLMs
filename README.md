@@ -104,12 +104,15 @@ A página **Treinar** (no menu lateral) tem dois modos:
 
 - **Simples**: skills e integrações (servidores MCP) num lugar só. Em breve: a IA responder com base nos seus documentos.
 - **Complexo**, nas IAs do motor próprio:
+  - **Treinar com uma IA treinadora**: escolha uma IA grande de uma das suas contas (a treinadora), uma IA baixada no PC (a aluna) e escreva o objetivo, por exemplo "especialista em cibersegurança, código e engenharia reversa". A treinadora trabalha sozinha: aplica uma prova, cria as aulas (exemplos de pergunta e resposta), manda o motor treinar, aplica a prova de novo e repete onde a aluna ainda erra. O treino é de verdade (LoRA nas últimas camadas, feito pelo próprio motor, no seu PC) e a IA treinada aparece na lista de IAs com o nome do treino no fim. Funciona nas IAs Llama e Qwen do motor próprio. Use como treinadora uma IA aberta (Qwen, DeepSeek, Llama) pela OpenRouter ou pela Hugging Face: as regras da OpenAI, da Anthropic e do Google não permitem usar as respostas delas para treinar outra IA.
   - **Cérebro ao vivo**: mande uma mensagem e veja, palavra por palavra, quanto cada bloco da IA (atenção, rede de neurônios, memória) mudou o "pensamento" e para quais palavras anteriores a atenção olhou. São as medidas reais do motor, não uma animação.
   - **Ajuste de comportamento**: dê exemplos de dois jeitos de falar (por exemplo, animado e triste). O motor mede no cérebro a camada em que os dois mais se separam e, nas respostas, empurra a IA para um dos lados, com a força que você escolher. A resposta com e sem o ajuste aparece lado a lado. Muda o jeito, o tom e o estilo; não ensina fatos novos.
 
+<p align="center"><img src="docs/img/12-app-treinadora.png" width="820" alt="A treinadora ensinou uma IA do PC: nota de 2 para 9 e o erro caindo a cada passo"></p>
+
 <p align="center"><img src="docs/img/11-app-treinar.png" width="820" alt="Página Treinar: o mapa do cérebro do Qwen3 4B com o ajuste animado × triste"></p>
 
-Pela API: `"open_llms": {"cerebro": true}` no pedido de conversa manda o que a IA fez a cada palavra; `POST /v1/ajuste` com `{"model", "a": [...], "b": [...]}` mede o ajuste, e `"open_llms": {"ajuste": 1.5}` usa ele na resposta.
+Pela API: `"open_llms": {"cerebro": true}` no pedido de conversa manda o que a IA fez a cada palavra; `POST /v1/ajuste` com `{"model", "a": [...], "b": [...]}` mede o ajuste, e `"open_llms": {"ajuste": 1.5}` usa ele na resposta. `POST /v1/treino` com `{"model", "nome", "exemplos": [{"pergunta", "resposta"}]}` treina um LoRA (`GET /v1/treino` mostra o andamento, `DELETE /v1/treino` para); a IA treinada responde como `"model": "<ia>+<nome>"`, e `GET /v1/lora` lista os treinos salvos.
 
 ### Fazer um plugin
 

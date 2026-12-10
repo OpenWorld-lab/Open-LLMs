@@ -27,6 +27,8 @@ pub enum Bg {
     },
     /// Ajuste de comportamento medido no motor.
     Steer(Result<crate::brain::SteerInfo, String>),
+    /// A treinadora: o que ela fez e o andamento do treino.
+    Coach(crate::coach::CoachEv),
     Llm {
         sid: u64,
         ev: LlmEvent,
@@ -469,6 +471,7 @@ pub struct App {
     pub section: Section,
     /// Pagina Treinar: o teste, o mapa do cerebro e o ajuste.
     pub brain: crate::brain::Brain,
+    pub coach: crate::coach::Coach,
     pub rename: Option<(u64, String)>,
     pub sort_by_name: bool,
     pub show_archived: bool,
@@ -576,6 +579,7 @@ impl App {
             model_filter: String::new(),
             section: Section::Providers,
             brain: Default::default(),
+            coach: Default::default(),
             rename: None,
             sort_by_name: false,
             show_archived: false,
@@ -636,6 +640,10 @@ impl App {
                 }
             }
             _ => {}
+        }
+        if let Some(f) = arg("--treinadora") {
+            crate::coach::load_demo(&mut app, &f);
+            app.view = View::Train;
         }
         if let Some(f) = arg("--cerebro") {
             crate::brain::load_demo(&mut app.brain, &f);
@@ -1500,6 +1508,7 @@ impl App {
             match ev {
                 Bg::Brain { run, ev } => self.brain_event(run, ev),
                 Bg::Steer(r) => self.steer_result(r),
+                Bg::Coach(ev) => self.coach_event(ev),
                 Bg::Llm { sid, ev } => match ev {
                     LlmEvent::Brain(_) => {}
                     LlmEvent::Delta(t) => {

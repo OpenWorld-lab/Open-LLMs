@@ -3,6 +3,7 @@ mod accounts;
 mod app;
 mod brain;
 mod chatgpt;
+mod coach;
 mod engine;
 mod hf;
 mod llm;
