@@ -284,9 +284,10 @@ func dequantRow(t gguf.GGMLType, row []byte, out []float32) {
 // pegos por contador atomico: nucleos rapidos (P) pegam mais pedacos que
 // os lentos (E), em vez de todo mundo esperar o mais lento.
 type Pool struct {
-	n    int
-	jobs chan *job
-	aux  aux
+	n     int
+	jobs  chan *job
+	aux   aux
+	batch batchScratch
 }
 
 // aux guarda, por bloco de x, a escala e as somas ja multiplicadas, para

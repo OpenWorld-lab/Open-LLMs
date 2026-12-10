@@ -34,6 +34,8 @@ pub struct ChatRequest {
     pub messages: Vec<(String, String)>,
     /// Campos a mais no pedido (o motor do Open-LLMs le "open_llms").
     pub extra: Option<serde_json::Value>,
+    /// Chave do servico (so a treinadora usa; o motor do PC nao pede).
+    pub api_key: String,
 }
 
 fn base(url: &str) -> String {
@@ -85,9 +87,13 @@ pub fn stream_chat(req: ChatRequest, cancel: Arc<AtomicBool>, mut emit: impl FnM
             b.insert(k.clone(), v.clone());
         }
     }
-    let result = agent()
-        .post(&format!("{}/chat/completions", base(&req.base_url)))
-        .send_json(body);
+    let mut post = agent().post(&format!("{}/chat/completions", base(&req.base_url)));
+    if !req.api_key.is_empty() {
+        post = post
+            .set("Authorization", &format!("Bearer {}", req.api_key.trim()))
+            .set("X-Title", "Open-LLMs");
+    }
+    let result = post.send_json(body);
     let resp = match result {
         Ok(r) => r,
         Err(e) => return emit(LlmEvent::Error(describe(e))),

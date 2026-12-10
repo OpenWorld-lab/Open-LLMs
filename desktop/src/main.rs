@@ -1,11 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod agent;
 mod app;
 mod brain;
+mod coach;
 mod engine;
 mod llm;
 mod mcp;
 mod mcp_auth;
+#[cfg(test)]
+mod medir;
 mod model;
+mod openrouter;
 mod pages;
 mod panes;
 mod plugins;

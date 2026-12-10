@@ -30,6 +30,9 @@ func dotQ5KRowAVX2(row *byte, xq *q8, xd, xdsum *float32, nb int) float32
 func dotQ6KRowAVX2(row *byte, xq *q8, xd2, xdh *float32, nb int) float32
 
 //go:noescape
+func dotQ4KRow4AVX2(row *byte, xq *q8, xstride int, aux *float32, astride int, nb int, out *float32)
+
+//go:noescape
 func dotF16AVX2(row *byte, x *float32, n int) float32
 
 //go:noescape
@@ -83,6 +86,11 @@ func init() {
 		for i := n; i < len(out); i++ {
 			out[i] += w * f16(row[2*i:])
 		}
+	}
+	rowQ4K4 = func(row []byte, xq []q8, xs int, a []float32, as int, out *[4]float32) {
+		nb := len(row) / 144
+		_, _ = xq[3*xs+nb*8-1], a[3*as+nb*16-1]
+		dotQ4KRow4AVX2(&row[0], &xq[0], xs*int(unsafe.Sizeof(q8{})), &a[0], as*4, nb, &out[0])
 	}
 	rowQ5K = func(row []byte, xq []q8, a *aux) float32 {
 		nb := len(row) / 176

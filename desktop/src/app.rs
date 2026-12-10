@@ -1,4 +1,5 @@
 //! A janela: barra de titulo, menu lateral, a tela de nova sessao, as sessoes e o chat do agente.
+use crate::agent::{agent_system, chat_history, reply_commands, run_step, tool_report};
 use crate::engine::{self, CatModel, EngineEvent};
 use crate::llm::{self, ChatRequest, LlmEvent};
 use crate::model::*;
@@ -27,6 +28,8 @@ pub enum Bg {
     },
     /// Ajuste de comportamento medido no motor.
     Steer(Result<crate::brain::SteerInfo, String>),
+    /// A treinadora: o que ela fez e o andamento do treino.
+    Coach(crate::coach::CoachEv),
     Llm {
         sid: u64,
         ev: LlmEvent,
@@ -445,6 +448,7 @@ pub struct App {
     pub section: Section,
     /// Pagina Treinar: o teste, o mapa do cerebro e o ajuste.
     pub brain: crate::brain::Brain,
+    pub coach: crate::coach::Coach,
     pub rename: Option<(u64, String)>,
     pub sort_by_name: bool,
     pub show_archived: bool,
@@ -543,6 +547,7 @@ impl App {
             model_filter: String::new(),
             section: Section::LocalServer,
             brain: Default::default(),
+            coach: Default::default(),
             rename: None,
             sort_by_name: false,
             show_archived: false,
@@ -602,6 +607,10 @@ impl App {
                 }
             }
             _ => {}
+        }
+        if let Some(f) = arg("--treinadora") {
+            crate::coach::load_demo(&mut app, &f);
+            app.view = View::Train;
         }
         if let Some(f) = arg("--cerebro") {
             crate::brain::load_demo(&mut app.brain, &f);
@@ -1102,19 +1111,7 @@ impl App {
             AgentMode::Ask => &pr.ask,
             AgentMode::Debug => &pr.debug,
         };
-        format!(
-            "{base}{}\n\nPasta de trabalho: {}\nSistema: {}\nData de hoje: {}",
-            self.ext_prompt(sid),
-            self.session_dir(sid).display(),
-            if cfg!(windows) {
-                "Windows (o terminal é o PowerShell)"
-            } else if cfg!(target_os = "macos") {
-                "macOS (o terminal é o sh)"
-            } else {
-                "Linux (o terminal é o sh)"
-            },
-            chrono::Local::now().format("%Y-%m-%d")
-        )
+        agent_system(base, &self.ext_prompt(sid), &self.session_dir(sid))
     }
 
     pub fn start_llm(&mut self, sid: u64, extra: Option<String>) {
@@ -1156,28 +1153,7 @@ impl App {
         let Some(s) = self.st.session(sid) else {
             return;
         };
-        let mut msgs: Vec<(String, String)> = Vec::new();
-        for m in s.messages.iter().skip(s.context_start) {
-            if m.error {
-                continue;
-            }
-            let (role, content) = match m.role {
-                Role::User => ("user", format!("{}{}", m.content, m.context)),
-                Role::Assistant => ("assistant", m.content.clone()),
-                Role::Tool => ("user", format!("Resultado dos comandos:\n{}", m.content)),
-                Role::Note => continue,
-            };
-            if content.trim().is_empty() {
-                continue;
-            }
-            match msgs.last_mut() {
-                Some(last) if last.0 == role => {
-                    last.1.push_str("\n\n");
-                    last.1.push_str(&content);
-                }
-                _ => msgs.push((role.to_string(), content)),
-            }
-        }
+        let mut msgs = chat_history(&s.messages[s.context_start.min(s.messages.len())..]);
         if let Some(x) = extra {
             match msgs.last_mut() {
                 Some(last) if last.0 == "user" => {
@@ -1196,6 +1172,7 @@ impl App {
             system,
             messages: msgs,
             extra: extra_body,
+            api_key: String::new(),
         };
         let label = self.model_label();
         if let Some(s) = self.st.session_mut(sid) {
@@ -1264,17 +1241,7 @@ impl App {
             let idx = s.messages.len() - 1;
             let m = &mut s.messages[idx];
             if !m.error {
-                // Codigo e Depurar rodam comandos; todos os modos podem abrir paginas e pesquisar
-                let runs = m.mode.runs_commands();
-                m.commands = extract_commands(&m.content)
-                    .into_iter()
-                    .filter(|(k, _)| runs || (k != "run" && k != "arquivo"))
-                    .map(|(kind, cmd)| Command {
-                        cmd,
-                        status: CmdStatus::Waiting,
-                        kind,
-                    })
-                    .collect();
+                m.commands = reply_commands(&m.content, m.mode);
                 // ler uma skill nao muda nada: vai sem pedir aprovacao
                 let only_skills = m.commands.iter().all(|c| c.kind == "skill");
                 if !m.commands.is_empty() && (auto || only_skills) {
@@ -1339,46 +1306,27 @@ impl App {
                 // uma falha inesperada vira texto de erro, para o agente nunca ficar parado
                 let run = std::panic::AssertUnwindSafe(|| {
                     match kind.as_str() {
-                    "web" => {
-                        // a pagina tambem aparece no painel Navegador da sessao
-                        let url = tools::normalize_url(&cmd);
-                        let page = tools::read_page(&url);
-                        let out = match &page {
-                            Ok((title, text)) => format!(
-                                "Título: {title}{nl}{nl}{}",
-                                tools::clip(text, 12_000),
-                                nl = "\n"
-                            ),
-                            Err(e) => format!("Não consegui abrir {url}: {e}"),
-                        };
-                        let _ = tx2.send(Bg::Page {
-                            sid,
-                            url,
-                            result: page,
-                        });
-                        out
+                        "web" => {
+                            // a pagina tambem aparece no painel Navegador da sessao
+                            let url = tools::normalize_url(&cmd);
+                            let page = tools::read_page(&url);
+                            let out = match &page {
+                                Ok((title, text)) => format!(
+                                    "Título: {title}{nl}{nl}{}",
+                                    tools::clip(text, 12_000),
+                                    nl = "\n"
+                                ),
+                                Err(e) => format!("Não consegui abrir {url}: {e}"),
+                            };
+                            let _ = tx2.send(Bg::Page {
+                                sid,
+                                url,
+                                result: page,
+                            });
+                            out
+                        }
+                        _ => run_step(&kind, &cmd, &dir, &reg, &sk, &read),
                     }
-                    "busca" => tools::web_search(&cmd),
-                    "arquivo" => tools::write_file(&dir, &cmd),
-                    "mcp" => mcp::call(&reg, &cmd),
-                    "skill" => match sk.iter().find(|s| s.name == cmd.trim()) {
-                        Some(s) if read.contains(&s.name) => format!(
-                            "Você já leu a skill {} (as instruções estão mais acima). Não peça de novo: faça agora o pedido do usuário seguindo essas instruções.",
-                            s.name
-                        ),
-                        Some(s) => skills::load(s),
-                        None => format!(
-                            "Não achei a skill {}. Disponíveis: {}.",
-                            cmd.trim(),
-                            if sk.is_empty() {
-                                "nenhuma".to_string()
-                            } else {
-                                sk.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
-                            }
-                        ),
-                    },
-                    _ => tools::run_command(&cmd, &dir),
-                }
                 });
                 let out = std::panic::catch_unwind(run)
                     .unwrap_or_else(|_| "Deu um erro inesperado ao fazer este passo.".to_string());
@@ -1404,37 +1352,7 @@ impl App {
                     .any(|c| matches!(c.status, CmdStatus::Waiting | CmdStatus::Running));
                 if !open && !m.followed_up && !m.commands.is_empty() {
                     m.followed_up = true;
-                    let mut r = String::new();
-                    for c in &m.commands {
-                        match &c.status {
-                            CmdStatus::Done(out) => {
-                                let head = match c.kind.as_str() {
-                                    "web" => format!("[página {}]", c.cmd),
-                                    "busca" => format!("[busca: {}]", c.cmd),
-                                    "arquivo" => {
-                                        format!("[arquivo {}]", c.cmd.lines().next().unwrap_or(""))
-                                    }
-                                    "mcp" => {
-                                        format!(
-                                            "[ferramenta {}]",
-                                            c.cmd.lines().next().unwrap_or("")
-                                        )
-                                    }
-                                    "skill" => format!("[skill {}]", c.cmd),
-                                    _ => format!("$ {}", c.cmd),
-                                };
-                                r.push_str(&format!(
-                                    "{head}\n{}\n\n",
-                                    if out.is_empty() { "(sem saída)" } else { out }
-                                ))
-                            }
-                            _ => r.push_str(&format!(
-                                "$ {}\n(o usuário preferiu não rodar este comando)\n\n",
-                                c.cmd
-                            )),
-                        }
-                    }
-                    report = Some(r.trim_end().to_string());
+                    report = Some(tool_report(&m.commands));
                 }
             }
         }
@@ -1461,6 +1379,7 @@ impl App {
             match ev {
                 Bg::Brain { run, ev } => self.brain_event(run, ev),
                 Bg::Steer(r) => self.steer_result(r),
+                Bg::Coach(ev) => self.coach_event(ev),
                 Bg::Llm { sid, ev } => match ev {
                     LlmEvent::Brain(_) => {}
                     LlmEvent::Delta(t) => {

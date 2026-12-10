@@ -522,6 +522,20 @@ pub fn tool_block(fence: &str, body: &[&str]) -> Option<(String, String)> {
         }
         return Some((lang, format!("{head}\n{}", body.join("\n").trim())));
     }
+    // IAs pequenas as vezes abrem um bloco comum (``` ou ```python) e poem
+    // "arquivo nome.py" na primeira linha: vale como bloco de arquivo
+    if lang != "arquivo" && !TOOL_BLOCKS.contains(&lang.as_str()) {
+        let first = body.iter().position(|l| !l.trim().is_empty())?;
+        let line = body[first].trim();
+        let path = line
+            .strip_prefix("arquivo:")
+            .or_else(|| line.strip_prefix("arquivo "))
+            .map(|p| p.trim().trim_matches(['`', '"', '\'']))?;
+        if path.is_empty() || path.contains(char::is_whitespace) {
+            return None;
+        }
+        return tool_block(&format!("arquivo {path}"), &body[first + 1..]);
+    }
     if lang == "arquivo" {
         let mut body: Vec<&str> = body.to_vec();
         let mut path = rest.to_string();
@@ -628,6 +642,19 @@ mod tests_estado {
         assert_eq!(b[0], ("arquivo".into(), "ola.py\n    print('olá')".into()));
         assert_eq!(b[1], ("run".into(), "python ola.py".into()));
         assert_eq!(b[2], ("arquivo".into(), "src/a.txt\noi".into()));
+        // bloco comum com "arquivo nome" na primeira linha (erro comum de IA pequena)
+        let t = "```\narquivo ola.py\nprint(\"Olá, mundo!\")\n```\n```python\narquivo: b.py\nx = 1\n```\n```\nnao e arquivo\n```";
+        let b = extract_commands(t);
+        assert_eq!(
+            b,
+            vec![
+                (
+                    "arquivo".to_string(),
+                    "ola.py\nprint(\"Olá, mundo!\")".to_string()
+                ),
+                ("arquivo".to_string(), "b.py\nx = 1".to_string()),
+            ]
+        );
         let t = "```mcp notas/buscar\n{\"q\": \"x\"}\n```\n```mcp\ncalc/somar\n{}\n```\n```skill\nrevisar-pr\n```\n```skill cafe\n```";
         let b = extract_commands(t);
         assert_eq!(b.len(), 4, "{b:?}");

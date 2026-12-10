@@ -141,6 +141,15 @@ func (s *Session) fwd(id int32, want bool) ([]float32, error) {
 	return l, err
 }
 
+// fwdMany le varias palavras de uma vez (em bloco quando a IA sabe).
+func (s *Session) fwdMany(ids []int32, want bool) ([]float32, error) {
+	l, err := model.ForwardMany(s.m, ids, want)
+	if err == nil {
+		s.ids = append(s.ids, ids...)
+	}
+	return l, err
+}
+
 // step monta o Step do token id a partir do que o motor acabou de medir.
 func (s *Session) step(p *model.Probe, id int32) Step {
 	st := Step{Text: strings.ToValidUTF8(string(s.tk.Piece(id)), ""), Kinds: string(p.Kinds),
@@ -322,14 +331,16 @@ func (s *Session) Prefill(ctx context.Context, user, assistant string) error {
 		return ErrFull
 	}
 	s.first = false
-	for _, id := range ids {
+	for len(ids) > 0 {
 		if ctx.Err() != nil {
 			s.Reset()
 			return ctx.Err()
 		}
-		if _, err := s.fwd(id, false); err != nil {
+		n := min(len(ids), 256)
+		if _, err := s.fwdMany(ids[:n], false); err != nil {
 			return err
 		}
+		ids = ids[n:]
 	}
 	return nil
 }
@@ -361,16 +372,20 @@ func (s *Session) Send(ctx context.Context, line string, out func(string)) (Stat
 	t0 := time.Now()
 	var logits []float32
 	var err error
-	for i, id := range ids {
+	read := 0
+	for len(ids) > 0 {
 		if ctx.Err() != nil {
 			s.Reset()
 			return st, nil
 		}
-		if logits, err = s.fwd(id, i == len(ids)-1); err != nil {
+		n := min(len(ids), 256)
+		if logits, err = s.fwdMany(ids[:n], n == len(ids)); err != nil {
 			return st, err
 		}
+		read += n
+		ids = ids[n:]
 	}
-	st.PromptTokS = float64(len(ids)) / time.Since(t0).Seconds()
+	st.PromptTokS = float64(read) / time.Since(t0).Seconds()
 	var pend []byte
 	t1 := time.Now()
 	// IAs que comecam pensando: se terminarem sem fechar o raciocinio, o
@@ -474,4 +489,45 @@ func Run(path string, o Options) error {
 		}
 		fmt.Fprintf(w, "\n%s\n", o.Dim(fmt.Sprintf("[ leitura: %.1f tok/s | geracao: %.1f tok/s ]", st.PromptTokS, st.GenTokS)))
 	}
+}
+
+// Decoder devolve a IA por dentro, quando ela pode ser treinada.
+func (s *Session) Decoder() (*model.Decoder, error) {
+	d, ok := s.m.(*model.Decoder)
+	if !ok {
+		return nil, fmt.Errorf("o treino ainda nao funciona com a arquitetura %q", s.arch)
+	}
+	return d, d.Trainable()
+}
+
+// Example monta uma troca (pergunta e resposta) no formato da IA, para o
+// treino: so as palavras da resposta contam. max corta o que passar.
+// ok e false se a pergunta sozinha ja nao cabe.
+func (s *Session) Example(user, assistant string, max int) (model.Example, bool) {
+	f := formats[s.arch]
+	ids := s.tk.Encode(f.user(user, true, false)+f.gen, true, true)
+	n := len(ids)
+	if n+8 > max {
+		return model.Example{}, false
+	}
+	ids = append(ids, s.tk.Encode(assistant, false, false)...)
+	ids = append(ids, s.endTurn)
+	if len(ids) > max {
+		ids = ids[:max]
+	}
+	mask := make([]bool, len(ids))
+	for t := n; t < len(ids); t++ {
+		mask[t] = true
+	}
+	return model.Example{IDs: ids, Mask: mask}, true
+}
+
+// SetLora liga (ou desliga, com nil) um LoRA treinado e apaga a conversa do cache.
+func (s *Session) SetLora(l *model.Lora) error {
+	d, err := s.Decoder()
+	if err != nil {
+		return err
+	}
+	s.Reset()
+	return d.SetLora(l)
 }

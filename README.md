@@ -96,12 +96,15 @@ A página **Treinar** (no menu lateral) tem dois modos:
 
 - **Simples**: skills e integrações (servidores MCP) num lugar só. Em breve: a IA responder com base nos seus documentos.
 - **Complexo**, nas IAs do motor próprio:
+  - **Treinar com uma IA treinadora**: entre com a sua conta da OpenRouter (o login abre no navegador, sem copiar chave), escolha a treinadora numa lista que só tem IAs abertas, escolha uma IA baixada no PC (a aluna) e escreva o objetivo, por exemplo "especialista em cibersegurança, código e engenharia reversa". A treinadora trabalha sozinha: aplica uma prova, cria as aulas (exemplos de pergunta e resposta), manda o motor treinar, aplica a prova de novo e repete onde a aluna ainda erra. O treino é de verdade (LoRA nas últimas camadas, feito pelo próprio motor, no seu PC) e a IA treinada aparece na lista de IAs com o nome do treino no fim. Funciona nas IAs Llama e Qwen do motor próprio. As IAs marcadas como grátis na lista não custam nada (têm limite de uso por dia). A conversa do app continua só no PC: a OpenRouter é usada só pela treinadora. Treinar deixa o processador no máximo por bastante tempo.
   - **Cérebro ao vivo**: mande uma mensagem e veja, palavra por palavra, quanto cada bloco da IA (atenção, rede de neurônios, memória) mudou o "pensamento" e para quais palavras anteriores a atenção olhou. São as medidas reais do motor, não uma animação.
   - **Ajuste de comportamento**: dê exemplos de dois jeitos de falar (por exemplo, animado e triste). O motor mede no cérebro a camada em que os dois mais se separam e, nas respostas, empurra a IA para um dos lados, com a força que você escolher. A resposta com e sem o ajuste aparece lado a lado. Muda o jeito, o tom e o estilo; não ensina fatos novos.
 
+<p align="center"><img src="docs/img/12-app-treinadora.png" width="820" alt="Treinar com uma IA treinadora: a treinadora da OpenRouter, a aluna do PC e o objetivo"></p>
+
 <p align="center"><img src="docs/img/11-app-treinar.png" width="820" alt="Página Treinar: o mapa do cérebro do Qwen3 4B com o ajuste animado × triste"></p>
 
-Pela API: `"open_llms": {"cerebro": true}` no pedido de conversa manda o que a IA fez a cada palavra; `POST /v1/ajuste` com `{"model", "a": [...], "b": [...]}` mede o ajuste, e `"open_llms": {"ajuste": 1.5}` usa ele na resposta.
+Pela API: `"open_llms": {"cerebro": true}` no pedido de conversa manda o que a IA fez a cada palavra; `POST /v1/ajuste` com `{"model", "a": [...], "b": [...]}` mede o ajuste, e `"open_llms": {"ajuste": 1.5}` usa ele na resposta. `POST /v1/treino` com `{"model", "nome", "exemplos": [{"pergunta", "resposta"}]}` treina um LoRA (`GET /v1/treino` mostra o andamento, `DELETE /v1/treino` para); a IA treinada responde como `"model": "<ia>+<nome>"`, e `GET /v1/lora` lista os treinos salvos.
 
 ### Fazer um plugin
 
@@ -234,11 +237,12 @@ O que já está pronto:
 - Mamba2, a memória de estado das camadas híbridas do Nemotron-H;
 - atenção deslizante e global, GQA, RoPE normal, NEOX, parcial e longo;
 - kernels AVX2 em assembly para Q4_0, Q8_0, Q4_K, Q5_K, Q6_K e F16;
-- divisão de trabalho entre núcleos rápidos e lentos.
+- divisão de trabalho entre núcleos rápidos e lentos;
+- leitura do pedido em bloco nas IAs Llama, Qwen, Phi e DeepSeek: cada parte da IA sai da memória uma vez para até 32 palavras, e não uma vez por palavra. Lê um pedido longo de 2,5 a 3,7 vezes mais rápido, com o mesmo resultado, número por número.
 
 O que falta:
 
-- ler o prompt em lote (é por isso que a leitura ainda é lenta);
+- leitura em bloco no Gemma 4 e no Nemotron, e contas em bloco mais rápidas (a leitura ainda fica atrás da do llama.cpp);
 - MTP (adivinhar vários tokens de uma vez);
 - kernels NEON para ARM;
 - a compressão Q3_K;
