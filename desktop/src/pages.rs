@@ -429,6 +429,10 @@ impl App {
         });
         ui.add_space(16.0);
         self.memory_card(ui, p);
+        // --fim: a pagina ja rolada ate a memoria (para as capturas de tela)
+        if std::env::args().any(|a| a == "--fim") {
+            ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+        }
         if let Some(d) = open_dir {
             let _ = std::fs::create_dir_all(&d);
             tools::open_external(&d);

@@ -135,7 +135,7 @@ open-llms api              # http://127.0.0.1:11435/v1
 open-llms api --porta 9000
 ```
 
-`GET /v1/models` lista o catálogo (com o que já está baixado e o que cabe no PC), `GET /v1/status` mostra o estado do motor e `POST /v1/chat/completions` conversa, com ou sem `stream`. A IA pedida é baixada e carregada sozinha. A API só atende pedidos deste PC.
+`GET /v1/models` lista o catálogo (com o que já está baixado e o que cabe no PC), `GET /v1/status` mostra o estado do motor e `POST /v1/chat/completions` conversa, com ou sem `stream`. O `max_tokens` limita o tamanho da resposta: ela para nesse número de tokens e vem com `finish_reason` igual a `length`. A IA pedida é baixada e carregada sozinha. A API só atende pedidos deste PC.
 
 ## Comandos
 
