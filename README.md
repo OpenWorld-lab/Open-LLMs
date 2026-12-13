@@ -271,7 +271,7 @@ irm https://raw.githubusercontent.com/OpenWorld-lab/Open-LLMs/main/install.ps1 |
 curl -fsSL https://raw.githubusercontent.com/OpenWorld-lab/Open-LLMs/main/install.sh | bash
 ```
 
-O instalador põe o `open-llms` (terminal) e o app de janela; no Windows, o app ganha atalho no Menu Iniciar e na área de trabalho, e no Linux, no menu de aplicativos. Depois, abra o app pelo atalho ou um terminal novo e digite `open-llms`. Se preferir, baixe os executáveis direto na página de [releases](https://github.com/OpenWorld-lab/Open-LLMs/releases/latest): eles também se atualizam sozinhos. No Windows, basta baixar o `open-llms-windows-amd64.exe` e abrir com dois cliques: ele abre o app de janela (na primeira vez, baixa o app antes).
+O instalador põe o `open-llms` (terminal) e o app de janela; no Windows, o app ganha atalho no Menu Iniciar e na área de trabalho, e no Linux, no menu de aplicativos. Depois, abra o app pelo atalho ou um terminal novo e digite `open-llms`. Se preferir, baixe os executáveis direto na página de [releases](https://github.com/OpenWorld-lab/Open-LLMs/releases/latest): eles também se atualizam sozinhos. No Windows, basta baixar o `open-llms-windows-amd64.exe` e abrir com dois cliques: ele pergunta se você quer o app de janela (o padrão, que abre com Enter; na primeira vez ele baixa o app antes) ou a interface no terminal (digite 2).
 
 Você só instala uma vez. Cada mudança no código vira uma versão nova sozinha. O `open-llms` confere ao abrir; o app confere ao abrir e a cada minuto. Se tiver versão nova, baixa, confere o SHA256 e troca o executável; rodar o instalador de novo também deixa tudo na última versão. Para atualizar na hora, use `open-llms atualizar`. Para desligar a atualização automática, defina `OPEN_LLMS_NO_UPDATE=1`.
 

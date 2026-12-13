@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -63,9 +64,12 @@ func main() {
 	catalog.LoadRemote(app.R.Home)
 	catalog.LoadLocal(app.R.ModelDir())
 	args := os.Args[1:]
-	// baixado pelo site e aberto com dois cliques: abre o app de janela, que
-	// e o que quem nao usa terminal espera
+	// aberto com dois cliques: pergunta se quer o app de janela (o padrao,
+	// para quem nao usa terminal) ou a interface no terminal
 	clicked := len(args) == 0 && sys.OpenedByClick()
+	if clicked && askTerminal() {
+		clicked = false
+	}
 	if clicked {
 		args = []string{"app"}
 		failHook = func() {
@@ -429,4 +433,28 @@ func hfLogin() error {
 		fmt.Println("Aviso: " + err.Error())
 	}
 	return nil
+}
+
+// askTerminal pergunta, quando o programa foi aberto com dois cliques, se a
+// pessoa quer a interface no terminal. Enter (ou nada em 10 segundos) abre o
+// app de janela.
+func askTerminal() bool {
+	fmt.Println("Open-LLMs")
+	fmt.Println()
+	fmt.Println("  1  App de janela (padrao)")
+	fmt.Println("  2  Aqui no terminal")
+	fmt.Println()
+	fmt.Print("Escolha e aperte Enter: ")
+	ans := make(chan string, 1)
+	go func() {
+		s, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		ans <- strings.TrimSpace(s)
+	}()
+	select {
+	case s := <-ans:
+		return s == "2"
+	case <-time.After(10 * time.Second):
+		fmt.Println()
+		return false
+	}
 }
