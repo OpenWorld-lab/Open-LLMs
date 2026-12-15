@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 808 808" width="808" height="808">
+  <title>Open-LLMs</title>
+  <rect width="808" height="808" rx="178" fill="#09090b"/>
+  <polygon points="292,178 614,178 614,409 554,409 554,238 312,238 254,296 254,570 552,570 492,630 194,630 194,276" fill="#ffffff"/>
+  <polygon points="314,298 374,298 374,450 514,450 514,510 314,510" fill="#ffffff"/>
+  <rect x="554" y="450" width="60" height="60" fill="#265fe8"/>
+</svg>

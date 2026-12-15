@@ -32,6 +32,87 @@ var logoSmall = []string{
 	"▀▀▀▀ ▀    ▀▀▀▀ ▀  ▀      ▀▀▀▀ ▀▀▀▀ ▀   ▀ ▀▀▀▀",
 }
 
+// Simbolo da marca (brand/logo.svg) em meios-blocos: o contorno e o L em
+// branco e o quadrado em azul. Nos desenhos, 'b' e 'B' sao o quadrado azul
+// ('b' = metade de baixo, 'B' = metade de cima).
+var mark = []string{
+	"  ▄███████████",
+	"▄██▀        ██",
+	"██  ██      ██",
+	"██  ██      ██",
+	"██  ██▄▄▄▄▄ bb",
+	"██  ▀▀▀▀▀▀▀ BB",
+	"██▄▄▄▄▄▄▄▄▄▄  ",
+	"▀▀▀▀▀▀▀▀▀▀    ",
+}
+
+// simbolo pequeno, ao lado do logo pequeno.
+var markSmall = []string{
+	"▄▀▀▀▀▀█",
+	"█ █   █",
+	"█ ▀▀▀ B",
+	"▀▀▀▀▀▀ ",
+}
+
+const (
+	cMarkWhite = "#ffffff"
+	cMarkBlue  = "#265fe8"
+)
+
+func renderMark(rows []string) []string {
+	white := lipgloss.NewStyle().Foreground(lipgloss.Color(cMarkWhite))
+	blue := lipgloss.NewStyle().Foreground(lipgloss.Color(cMarkBlue))
+	var out []string
+	for _, r := range rows {
+		var b strings.Builder
+		for _, ch := range r {
+			switch ch {
+			case ' ':
+				b.WriteRune(' ')
+			case 'b':
+				b.WriteString(blue.Render("▄"))
+			case 'B':
+				b.WriteString(blue.Render("▀"))
+			default:
+				b.WriteString(white.Render(string(ch)))
+			}
+		}
+		out = append(out, b.String())
+	}
+	return out
+}
+
+// markGlyph e o simbolo em duas celulas, para titulos curtos.
+func markGlyph() string {
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(cMarkWhite)).Bold(true).Render("▙") +
+		lipgloss.NewStyle().Foreground(lipgloss.Color(cMarkBlue)).Render("▪")
+}
+
+// withMark poe o simbolo a esquerda do nome; o nome comeca na linha top.
+func withMark(markRows, nameRows []string, top int) []string {
+	mw, nw := 0, 0
+	for _, r := range markRows {
+		mw = max(mw, len([]rune(r)))
+	}
+	for _, r := range nameRows {
+		nw = max(nw, len([]rune(r)))
+	}
+	ms, ns := renderMark(markRows), renderLogo(nameRows)
+	var out []string
+	for i := 0; i < max(len(ms), top+len(ns)); i++ {
+		l := strings.Repeat(" ", mw)
+		if i < len(ms) {
+			l = ms[i]
+		}
+		name := strings.Repeat(" ", nw)
+		if i >= top && i-top < len(ns) {
+			name = ns[i-top] + strings.Repeat(" ", nw-len([]rune(nameRows[i-top])))
+		}
+		out = append(out, l+"   "+name)
+	}
+	return out
+}
+
 func renderLogo(rows []string) []string {
 	wmax := 0
 	for _, r := range rows {
@@ -206,16 +287,16 @@ func (m *Model) homeView() string {
 	w, h := m.w, m.h
 	bw := m.homeBoxW()
 	var mid []string
-	if w >= 84 && h >= 30 {
-		for _, l := range renderLogo(logo) {
+	if w >= 97 && h >= 32 {
+		for _, l := range withMark(mark, logo, 1) {
 			mid = append(mid, center(l, w))
 		}
-	} else if w >= 50 {
-		for _, l := range renderLogo(logoSmall) {
+	} else if w >= 59 {
+		for _, l := range withMark(markSmall, logoSmall, 0) {
 			mid = append(mid, center(l, w))
 		}
 	} else {
-		mid = append(mid, center(gradient("◯ Open-LLMs", true), w))
+		mid = append(mid, center(markGlyph()+" "+gradient("Open-LLMs", true), w))
 	}
 	mid = append(mid, "", center(sText2.Render("IA no seu PC, só com o processador e a RAM"), w), "", "")
 	for _, l := range strings.Split(m.inputBox(bw), "\n") {
@@ -303,7 +384,7 @@ func (m *Model) panel(w int) string {
 	if len(m.msgs) > 0 {
 		title = m.msgs[0].text
 	}
-	b = append(b, gradient("◯ Open-LLMs", true)+sDim.Render("  "+m.version), m.updText(),
+	b = append(b, markGlyph()+" "+gradient("Open-LLMs", true)+sDim.Render("  "+m.version), m.updText(),
 		sBold.Render(cut(strings.ReplaceAll(title, "\n", " "), w)), sDim.Render(fmt.Sprintf("%d mensagens", len(m.msgs))), "")
 	if m.active >= 0 {
 		mo := catalog.Models[m.active]

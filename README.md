@@ -1,4 +1,4 @@
-<p align="center"><img src="https://raw.githubusercontent.com/OpenWorld-lab/Open-Build/main/brand/logo.png" width="96" alt="Open World"></p>
+<p align="center"><img src="brand/logo.png" width="96" alt="Open-LLMs"></p>
 
 <h1 align="center">Open-LLMs</h1>
 <p align="center"><b>IAs no seu PC, só com o processador e a RAM.</b><br>Escolha no menu, baixe e converse. Sem placa de vídeo, sem conta, sem nuvem.</p>
