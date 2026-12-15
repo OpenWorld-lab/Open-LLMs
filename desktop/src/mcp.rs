@@ -1081,6 +1081,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 
+    // os testes com servidor de teste rodam um de cada vez: em paralelo, dois
+    // podiam pegar a mesma porta livre e um conectava no servidor do outro
+    static SERVERS: Mutex<()> = Mutex::new(());
+
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        SERVERS.lock().unwrap_or_else(|e| e.into_inner())
+    }
     fn start(f: &std::path::Path, mode: &str) -> (std::process::Child, u16) {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -1102,6 +1109,7 @@ mod tests {
 
     #[test]
     fn login_pelo_navegador() {
+        let _vez = one_at_a_time();
         if !has_node() {
             eprintln!("sem Node: teste pulado");
             return;
@@ -1153,6 +1161,7 @@ mod tests {
 
     #[test]
     fn formato_http_antigo() {
+        let _vez = one_at_a_time();
         if !has_node() {
             eprintln!("sem Node: teste pulado");
             return;
