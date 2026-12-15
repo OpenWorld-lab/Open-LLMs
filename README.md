@@ -158,15 +158,15 @@ Tudo fica em `~/.open-llms`. Para usar outra pasta, defina a variável `OPEN_LLM
 
 ## As IAs
 
-| Família | Modelos | Projeto |
+| Família | Modelos | De onde baixa |
 | --- | --- | --- |
-| Gemma 4 (Google) | 12B, 12B Q3, E4B, E2B | [Open-Gemma4](https://github.com/OpenWorld-lab/Open-Gemma4) |
-| Qwen3 (Alibaba) | 8B, 4B, 1.7B, 0.6B | [Open-Qwen3](https://github.com/OpenWorld-lab/Open-Qwen3) |
-| Llama (Meta) | 3.1 8B, 3.2 3B, 3.2 1B | [Open-Llama](https://github.com/OpenWorld-lab/Open-Llama) |
-| Phi-4 (Microsoft) | mini, mini Q6 | [Open-Phi4](https://github.com/OpenWorld-lab/Open-Phi4) |
+| Gemma 4 (Google) | 12B, 12B Q3, E4B, E2B | arquivos oficiais do [Google](https://huggingface.co/google) |
+| Qwen3 (Alibaba) | 8B, 4B, 1.7B, 0.6B | arquivos oficiais da [Alibaba](https://huggingface.co/Qwen) |
+| Llama (Meta) | 3.1 8B, 3.2 3B, 3.2 1B | arquivos GGUF do [bartowski](https://huggingface.co/bartowski) |
+| Phi-4 (Microsoft) | mini, mini Q6 | arquivos GGUF da [Unsloth](https://huggingface.co/unsloth) |
 | Nemotron (NVIDIA) | 3.5 Bolt E4B, 3 Nano 4B | arquivos oficiais da [NVIDIA](https://huggingface.co/nvidia) |
 
-As famílias da Google, Alibaba, Meta e Microsoft também têm o próprio repositório, com um script de uma linha para quem quer só aquela IA. Os Nemotron baixam direto dos arquivos oficiais da NVIDIA.
+Cada IA baixa direto do Hugging Face, dos arquivos da coluna ao lado.
 
 ## Converter outras IAs
 
