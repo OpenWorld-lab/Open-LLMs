@@ -66,7 +66,7 @@ func main() {
 	args := os.Args[1:]
 	// aberto com dois cliques: pergunta se quer o app de janela (o padrao,
 	// para quem nao usa terminal) ou a interface no terminal
-	clicked := len(args) == 0 && sys.OpenedByClick()
+	clicked := len(args) == 0 && (sys.OpenedByClick() || os.Getenv("OPEN_LLMS_CLIQUE") == "1") // a variavel e para os testes
 	if clicked && askTerminal() {
 		clicked = false
 	}
