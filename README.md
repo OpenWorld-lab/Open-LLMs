@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/banner.png" alt="Open LLMs" width="100%"></p>
+
 <p align="center"><img src="brand/logo.png" width="96" alt="Open-LLMs"></p>
 
 <h1 align="center">Open-LLMs</h1>
