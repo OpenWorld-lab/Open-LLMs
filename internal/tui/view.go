@@ -15,7 +15,7 @@ import (
 	"github.com/OpenWorld-lab/Open-LLMs/internal/sys"
 )
 
-// Logo grande: blocos no degrade da marca e sombra azul escura.
+// Logo grande: blocos no ciano da marca e sombra ciano escura.
 var logo = []string{
 	" ██████╗ ██████╗ ███████╗███╗   ██╗      ██╗     ██╗     ███╗   ███╗███████╗",
 	"██╔═══██╗██╔══██╗██╔════╝████╗  ██║      ██║     ██║     ████╗ ████║██╔════╝",
@@ -33,7 +33,7 @@ var logoSmall = []string{
 }
 
 // Simbolo da marca (brand/logo.svg) em meios-blocos: o contorno e o L em
-// branco e o quadrado em azul. Nos desenhos, 'b' e 'B' sao o quadrado azul
+// branco e o quadrado em ciano. Nos desenhos, 'b' e 'B' sao o quadrado azul
 // ('b' = metade de baixo, 'B' = metade de cima).
 var mark = []string{
 	"  ▄███████████",
@@ -56,7 +56,7 @@ var markSmall = []string{
 
 const (
 	cMarkWhite = "#ffffff"
-	cMarkBlue  = "#265fe8"
+	cMarkBlue  = "#00e5ff"
 )
 
 func renderMark(rows []string) []string {
@@ -127,7 +127,7 @@ func renderLogo(rows []string) []string {
 			case ' ':
 				b.WriteRune(' ')
 			case '█', '▀', '▄':
-				b.WriteString(lipgloss.NewStyle().Foreground(colorAt(float64(i) / float64(wmax-1))).Render(string(ch)))
+				b.WriteString(lipgloss.NewStyle().Foreground(logoColorAt(float64(i) / float64(wmax-1))).Render(string(ch)))
 			default:
 				b.WriteString(shadow.Render(string(ch)))
 			}
@@ -296,7 +296,7 @@ func (m *Model) homeView() string {
 			mid = append(mid, center(l, w))
 		}
 	} else {
-		mid = append(mid, center(markGlyph()+" "+gradient("Open-LLMs", true), w))
+		mid = append(mid, center(markGlyph()+" "+logoGradient("Open-LLMs", true), w))
 	}
 	mid = append(mid, "", center(sText2.Render("IA no seu PC, só com o processador e a RAM"), w), "", "")
 	for _, l := range strings.Split(m.inputBox(bw), "\n") {
@@ -384,7 +384,7 @@ func (m *Model) panel(w int) string {
 	if len(m.msgs) > 0 {
 		title = m.msgs[0].text
 	}
-	b = append(b, markGlyph()+" "+gradient("Open-LLMs", true)+sDim.Render("  "+m.version), m.updText(),
+	b = append(b, markGlyph()+" "+logoGradient("Open-LLMs", true)+sDim.Render("  "+m.version), m.updText(),
 		sBold.Render(cut(strings.ReplaceAll(title, "\n", " "), w)), sDim.Render(fmt.Sprintf("%d mensagens", len(m.msgs))), "")
 	if m.active >= 0 {
 		mo := catalog.Models[m.active]

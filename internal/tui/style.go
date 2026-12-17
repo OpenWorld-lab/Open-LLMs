@@ -114,7 +114,7 @@ const (
 	bgBox   = "#191d23"
 	bgModal = "#15191e"
 	bgSel   = "#22314a"
-	cShadow = "#1e3a66"
+	cShadow = "#0b4a55"
 )
 
 // colorAt e a cor do degrade da marca na posicao t (0..1).
@@ -126,6 +126,31 @@ func colorAt(t float64) lipgloss.Color {
 		c[k] = int(from[k] + (to[k]-from[k])*t)
 	}
 	return lipgloss.Color(hex(c))
+}
+
+// logoColorAt e o ciano do logo na posicao t (0..1).
+func logoColorAt(t float64) lipgloss.Color {
+	from := [3]float64{0x7a, 0xf3, 0xff}
+	to := [3]float64{0x00, 0xb8, 0xd4}
+	var c [3]int
+	for k := range c {
+		c[k] = int(from[k] + (to[k]-from[k])*t)
+	}
+	return lipgloss.Color(hex(c))
+}
+
+// logoGradient pinta o nome do app no ciano do logo.
+func logoGradient(s string, bold bool) string {
+	rs := []rune(s)
+	var b strings.Builder
+	for i, r := range rs {
+		t := 0.0
+		if len(rs) > 1 {
+			t = float64(i) / float64(len(rs)-1)
+		}
+		b.WriteString(lipgloss.NewStyle().Foreground(logoColorAt(t)).Bold(bold).Render(string(r)))
+	}
+	return b.String()
 }
 
 func bgSeq(h string) string {
