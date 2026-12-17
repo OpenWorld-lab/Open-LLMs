@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 808 808" width="808" height="808">
-  <title>Open-LLMs</title>
-  <rect width="808" height="808" rx="178" fill="#09090b"/>
-  <polygon points="292,178 614,178 614,409 554,409 554,238 312,238 254,296 254,570 552,570 492,630 194,630 194,276" fill="#ffffff"/>
-  <polygon points="314,298 374,298 374,450 514,450 514,510 314,510" fill="#ffffff"/>
-  <rect x="554" y="450" width="60" height="60" fill="#265fe8"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#f9f8f4"/><g transform="translate(25.6 25.6) scale(.9)"><path d="M256 96C330 96 384 160 384 250V310C384 390 326 424 256 424C186 424 128 390 128 310V250C128 160 182 96 256 96Z" fill="#1b1f27"/><path d="M168 370L112 450L244 418Z" fill="#1b1f27" stroke="#1b1f27" stroke-width="20" stroke-linejoin="round"/><rect x="190" y="206" width="32" height="74" rx="16" fill="#00e5ff" transform="rotate(-12 206 243)"/><rect x="290" y="196" width="32" height="74" rx="16" fill="#00e5ff" transform="rotate(-12 306 233)"/><path d="M414 48C423 94 434 105 480 114C434 123 423 134 414 180C405 134 394 123 348 114C394 105 405 94 414 48Z" fill="#00e5ff"/></g></svg>

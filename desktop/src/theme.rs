@@ -161,7 +161,7 @@ pub fn popover_shadow(p: &Palette) -> egui::epaint::Shadow {
     }
 }
 
-/// A logo do Open-LLMs (brand/logo.svg: o L branco com o quadrado azul), carregada uma vez.
+/// A logo do Open-LLMs (brand/logo.svg: o mascote em balao de chat, com o brilho ciano), carregada uma vez.
 pub fn logo(ui: &egui::Ui, rect: Rect) {
     let id = egui::Id::new("open-llms-logo");
     let tex = ui
