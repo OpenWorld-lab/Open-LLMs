@@ -288,15 +288,15 @@ func (m *Model) homeView() string {
 	bw := m.homeBoxW()
 	var mid []string
 	if w >= 97 && h >= 32 {
-		for _, l := range withMark(mark, logo, 1) {
+		for _, l := range renderLogo(logo) {
 			mid = append(mid, center(l, w))
 		}
 	} else if w >= 59 {
-		for _, l := range withMark(markSmall, logoSmall, 0) {
+		for _, l := range renderLogo(logoSmall) {
 			mid = append(mid, center(l, w))
 		}
 	} else {
-		mid = append(mid, center(markGlyph()+" "+logoGradient("Open-LLMs", true), w))
+		mid = append(mid, center(logoGradient("Open-LLMs", true), w))
 	}
 	mid = append(mid, "", center(sText2.Render("IA no seu PC, só com o processador e a RAM"), w), "", "")
 	for _, l := range strings.Split(m.inputBox(bw), "\n") {
@@ -384,7 +384,7 @@ func (m *Model) panel(w int) string {
 	if len(m.msgs) > 0 {
 		title = m.msgs[0].text
 	}
-	b = append(b, markGlyph()+" "+logoGradient("Open-LLMs", true)+sDim.Render("  "+m.version), m.updText(),
+	b = append(b, logoGradient("Open-LLMs", true)+sDim.Render("  "+m.version), m.updText(),
 		sBold.Render(cut(strings.ReplaceAll(title, "\n", " "), w)), sDim.Render(fmt.Sprintf("%d mensagens", len(m.msgs))), "")
 	if m.active >= 0 {
 		mo := catalog.Models[m.active]
